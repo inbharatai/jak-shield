@@ -20,7 +20,7 @@
     "@jak-shield/connectors-registry": "workspace:*"
   },
   "devDependencies": {
-    "vitest": "^2.1.8",
+    "vitest": "^4.1.0",
     "typescript": "^5.7.3"
   }
 }
