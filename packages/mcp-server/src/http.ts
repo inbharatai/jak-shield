@@ -8,7 +8,8 @@ import { setTenantContext, clearTenantContext } from './tenant-context.js';
 
 const log = createLogger('mcp-http');
 
-const PORT = Number(process.env.SHIELD_MCP_HTTP_PORT ?? 4101);
+// Prefer platform-assigned PORT (Railway/Heroku), then explicit override, then default.
+const PORT = Number(process.env.PORT ?? process.env.SHIELD_MCP_HTTP_PORT ?? 4101);
 const HOST = process.env.SHIELD_MCP_HTTP_HOST ?? '0.0.0.0';
 const REQUIRE_AUTH = process.env.SHIELD_MCP_REQUIRE_AUTH !== '0';
 
