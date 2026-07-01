@@ -310,9 +310,11 @@ curl -L -o jak-shield.mcpb https://github.com/inbharatai/jak-shield/releases/dow
 
 ---
 
-## 🌐 Universal risk detectors (Phase 1 — new)
+## 🌐 Universal risk detectors (Phase 1 + Phase 2)
 
-JAK Shield doesn't only gate *tool calls* — it also scores **artifacts**: tenders, emails, source code, URLs, and (in Phase 2) media/deepfakes. The same signed, auditable evidence spine runs whether you scan a tender PDF standalone *or* it's attached to a `gmail.send_email` the engine is about to gate.
+JAK Shield doesn't only gate *tool calls* — it also scores **artifacts**: tenders, emails, source code, URLs, and media/deepfakes. The same signed, auditable evidence spine runs whether you scan a tender PDF standalone *or* it's attached to a `gmail.send_email` the engine is about to gate.
+
+**Phase 2** shipped the real engines behind the Phase-1 stubs (deepfake local-forensics, tender vendor-graph + shared-director detection, URL RDAP registry lookups), durable persistence (watchlists / policy mode / case reviews), signed report export (JSON + PDF), GitHub PR risk review, and a Manifest V3 browser extension — all behind opt-in / injectable providers so local scans and the benchmark stay deterministic.
 
 ```
 Artifact (tender/email/code/URL) ──► shield.scan_*  ──► scan() [async, packs run]
@@ -322,15 +324,15 @@ Artifact (tender/email/code/URL) ──► shield.scan_*  ──► scan() [asyn
                                 to dashboard / export       → block / requires_approval / fall-through
 ```
 
-**Detector packs (Phase 1):**
+**Detector packs:**
 
 | Pack | Covers | Signals (examples) | Reuses |
 |---|---|---|---|
-| `tender-risk` | Tender / RFP JSON or free text | short deadline, EMD to private account, over-specific eligibility, dept/domain mismatch, recently-edited PDF metadata, round-figure amounts, lexical single-bidder / conflict patterns | lexical-only (vendor-graph + bid-patterns are honest Phase-2 stubs) |
+| `tender-risk` | Tender / RFP JSON or free text | short deadline, EMD to private account, over-specific eligibility, dept/domain mismatch, recently-edited PDF metadata, round-figure amounts, lexical single-bidder / conflict patterns, **shared-director overlap + EMD-payee overlap across bidders** (Phase 2 vendor-graph) | lexical signals + an injectable `CorporateRegistryProvider` (officer/director/EMD-payee graph); falls back to weight-0 "not assessed" notes when no registry is wired, so scans stay honest |
 | `scam` | Email / document | advance-fee, overpayment, urgency, impersonation, "wire before clearance", gift-card, watchlisted payment account | delegates URL reputation to `url-risk` via the registry |
-| `code-risk` | Source code | AWS/GitHub/Stripe keys (via `detectSecrets`), `curl | bash`, dangerous SQL/shell, eval/exec, missing rate-limit, risky dependency | `@jak-shield/dlp` + shared dangerous-shell/sql matchers |
-| `url-risk` | URLs | denylisted host, punycode/typosquat, IP-literal, embedded credentials, suspicious TLD, insecure login form | `configs/policies/default.yaml` browser denylist + `browser-scrape` patterns |
-| `deepfake` | Image / media | **Phase 2 stub** — returns score 0 + a "media-forensics provider not configured" disclaimer. Never overclaims accuracy. | — |
+| `code-risk` | Source code + pull-request diffs | AWS/GitHub/Stripe keys (via `detectSecrets`), `curl | bash`, dangerous SQL/shell, eval/exec, missing rate-limit, risky dependency; a pure diff-parser feeds PR review | `@jak-shield/dlp` + shared dangerous-shell/sql matchers |
+| `url-risk` | URLs | denylisted host, punycode/typosquat, IP-literal, embedded credentials, suspicious TLD, insecure login form, **RDAP registry lookups** (Phase 2 — registration age / status / registrar, opt-in via `SHIELD_RDAP_ENABLE=1`) | `configs/policies/default.yaml` browser denylist + `browser-scrape` patterns + RFC 7483 RDAP |
+| `deepfake` | Image / audio / video | **Phase 2: real local-forensics provider** — EXIF/C2PA tamper hints, format/metadata inconsistency, copy-move / DCT noise-residue artifacts, audio-playback-frequency anomalies. A pluggable `MediaForensicsProvider` interface lets you swap in a hosted model later. | — |
 
 Every signal carries a required `confidence` + optional `citation` (the honesty-note pattern from our compliance module — hints, not legal determinations). Scores combine via **Noisy-OR** over `weight × confidence`.
 
@@ -343,11 +345,18 @@ Every signal carries a required `confidence` + optional `citation` (the honesty-
 | `regulated` | 0.55 | 0.80 | 1.25 | HIPAA / GDPR / DPDP-style |
 | `strict` | 0.40 | 0.80 | 1.40 | max sensitivity |
 
-**MCP tools:** `shield.scan_risk` · `shield.scan_tender` · `shield.scan_code` · `shield.scan_url` · `shield.explain_risk` (evidence tree + `signature_valid`) · `shield.set_policy_mode` · `shield.create_watchlist` · `shield.review_case` (human triage of a signed case, signature verified on intake). Scan tools return a **tamper-evident, HMAC-signed `RiskCase`**.
+**MCP tools:** `shield.scan_risk` · `shield.scan_tender` · `shield.scan_code` · `shield.scan_url` · `shield.explain_risk` (evidence tree + `signature_valid`) · `shield.set_policy_mode` · `shield.create_watchlist` · `shield.review_case` (human triage of a signed case, signature verified on intake) · `shield.export_report` (JSON / text signed report with linked reviews). Scan tools return a **tamper-evident, HMAC-signed `RiskCase`**.
 
-**REST API:** `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`. **Dashboard:** a `Risk scanner` page (`/risk-cases`) with action badge, per-signal evidence drill-down, and a "Verify signature" button.
+**REST API:** `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`, `GET/POST /api/risk/policy-mode`, `GET /api/risk/watchlists` + `POST/PUT /api/risk/watchlists`, `GET /api/risk/reviews`, `POST /api/risk/report` (`format=json|pdf|text` — PDF is a signed, evidence-backed attachment). **Dashboard:** a `Risk scanner` page (`/risk-cases`) with action badge, per-signal evidence drill-down, and a "Verify signature" button.
 
-**Honest Phase-1 limits (surfaced in disclaimers, not hidden):** `tender-risk` is heuristic + lexical — revolving-door vendor conflicts, historical bid-pattern collusion, and live GST/MCA/WHOIS registry validation are Phase 2. `url-risk` recently-registered-domain detection is heuristic-only (live WHOIS = Phase 2). `deepfake` ships as a non-claiming stub until a pluggable media-forensics provider lands. `scan()` is async (it does parsing/I/O) and lives behind the MCP tools; the `decide()` bridge is sync, findings-only, and costs 0 ms when no findings are present — so all existing tool-call behavior is unchanged.
+**Phase 2 surfaces:**
+
+- **Durable persistence** — watchlists (trusted vendors / blocked domains / suspicious accounts), policy mode, and human `RiskCaseReview`s are persisted via an injected `SettingsStore`: a Prisma-backed store when `DATABASE_URL` is set, an atomic-write JSON-file store for local/CLI/desktop, or in-memory for tests. MCP server and API hydrate on boot; scans read from a sync cache with fire-and-forget write-through.
+- **Signed report export** — `buildRiskReport()` produces a `RiskReport` (schema v1) that strips artifact content, re-verifies the case signature, and attaches persisted reviews; exported as JSON, plain text, or PDF (`pdfkit`, A4).
+- **GitHub PR risk review** — `packages/pr-review` is a standalone CLI (`jak-shield-pr-review`) that fetches a PR diff via the GitHub API, runs `code-risk` over the added lines, and posts a verdict comment (table + top signals + disclaimer + case id). A ready-to-enable workflow lives at `.github/workflows/jak-shield-pr-review.yml` (disabled by default). Exit code reflects `--fail-on`.
+- **Browser extension** — `apps/extension` is a Manifest V3 client: it scans every navigation's URL (and, on demand, the page text) via the JAK Shield API, badges the tab with the signed verdict, and can block high-risk navigations behind a review interstitial. It's a thin client — detectors run server-side; the extension never claims to detect anything itself.
+
+**Honest limits (surfaced in disclaimers, not hidden):** `tender-risk` vendor-graph needs a real `CorporateRegistryProvider` (officer/director/EMD-payee data) to detect revolving-door conflicts — without one it emits weight-0 "not assessed" notes rather than false confidence; live GST/MCA registry connectors are a config step away but not wired by default. `url-risk` RDAP is **opt-in** (`SHIELD_RDAP_ENABLE=1`) so local scans and the benchmark stay deterministic and latency-bounded. `deepfake` local forensics detects **artifacts of manipulation/generation, not neural provenance** — a clean scan is never an authenticity verdict. Per-tenant scoping of the settings store is Phase 3 (today it's single-tenant, `JAK_SHIELD_TENANT_ID ?? 'default'`). `scan()` is async (it does parsing/I/O) and lives behind the MCP tools; the `decide()` bridge is sync, findings-only, and costs 0 ms when no findings are present — so all existing tool-call behavior is unchanged.
 
 ---
 
@@ -652,8 +661,8 @@ These numbers come from `pnpm build && pnpm test && pnpm bench && node bench/per
 
 | Suite | Result |
 |---|---|
-| Clean build | **33/33 packages** ✅ |
-| Unit + security tests | **212 tests passing** (52 dlp + 73 policy-engine incl. 17 override/scrutiny + 15 shield-pause + 22 e2e security + 20 injection-v2 + 10 sign-decision + 6 decide-risk-bridge + 8 observability + 20 risk-detectors + 7 sign-risk-case) ✅ |
+| Clean build | **34/34 packages** ✅ |
+| Unit + security tests | **267 tests passing** (52 dlp + 73 policy-engine incl. 17 override/scrutiny + 15 shield-pause + 22 e2e security + 20 injection-v2 + 10 sign-decision + 6 decide-risk-bridge + 8 observability + 75 risk-detectors + 7 sign-risk-case) ✅ |
 | `pnpm bench` adversarial scenarios | **56/56 (100 %)** (45 tool-call + 11 artifact) ✅ |
 | `bench/perf-bench.mjs` (1000 iter, end-to-end through MCP stdio) | ~**860 dec/sec** · p50 ~**1.0 ms** · p95 ~**2.3 ms** · p99 ~**3.9 ms** · max ~**5.5 ms** ✅ — measured live, three runs, stable. Earlier README quoted **0.64 ms p95**; that measurement was from a faster prior environment and no longer reproduces, so it has been corrected. |
 | Decision SLO | p95 < 50 ms — **~21× margin** |
