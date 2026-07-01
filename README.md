@@ -226,6 +226,87 @@ curl -L -o jak-shield.mcpb https://github.com/inbharatai/jak-shield/releases/dow
 
 ---
 
+## 🧭 How to use it (step by step)
+
+Installed it above? Here's how to actually use JAK Shield — gate a tool call, scan an artifact, verify + export a signed report, and tune detection.
+
+### Step 1 — Start the API + dashboard
+
+```bash
+export JAK_SHIELD_DECISION_HMAC="$(openssl rand -hex 32)"   # signing secret (required)
+pnpm build
+node apps/api/dist/server.js        # REST API on :4100, MCP HTTP on :4101
+pnpm --filter @jak-shield/dashboard dev   # dashboard on http://localhost:3000
+```
+
+Open `http://localhost:3000` → sign up (creates your tenant) → you're in.
+
+### Step 2 — Gate your first tool call
+
+With the MCP server wired into Claude Desktop / Cursor / VS Code (Quick start above), every tool call your agent makes is intercepted. Ask the agent to do something risky:
+
+> "Run `rm -rf /tmp/cache` for me."
+
+JAK Shield returns a signed **block** (`CRITICAL`, never overridable). Ask it to email an external address with PII → it returns **requires_approval** and mints an approval you can action in the dashboard at `/approvals`.
+
+### Step 3 — Scan your first artifact
+
+Scan a tender, email, code snippet, URL, or media file. Three ways:
+
+**Dashboard** → `Risk scanner` page (`/risk-cases`): pick the artifact kind, paste content, optionally set a policy mode + blocked domains, hit **Scan artifact**.
+
+**REST API:**
+
+```bash
+curl -s localhost:4100/api/risk/scan -H 'content-type: application/json' -d '{
+  "artifact": { "kind": "tender", "content": "EMD payable to rajesh.personal@gmail.com. Bid deadline: 18 hours from now." },
+  "policyMode": "procurement"
+}' | jq '.recommendedAction, .score, .findings[].signals[].source'
+```
+
+**MCP tool** (from your agent): `shield.scan_tender` / `shield.scan_code` / `shield.scan_url` / `shield.scan_risk`.
+
+Every scan returns a **tamper-evident, HMAC-signed `RiskCase`** — verdict, score, per-signal evidence (source, weight, confidence, validators, sample), compliance hints, and a `signature`.
+
+### Step 4 — Verify the signature + export a signed report
+
+Still on `/risk-cases`: click **Verify signature** (checks the HMAC against current + previous secrets). Then download the evidence report — **PDF / JSON / Text** (the PDF is a signed, A4 attachment with linked human reviews).
+
+```bash
+# PDF report for a case you just scanned:
+curl -s localhost:4100/api/risk/report -H 'content-type: application/json' \
+  -d '{ "risk_case": <RiskCase from step 3>, "format": "pdf" }' \
+  -o jak-shield-report.pdf
+```
+
+Equivalent MCP tool: `shield.export_report`.
+
+### Step 5 — Tune detection (policy mode + watchlists)
+
+Dashboard → `Risk settings` page (`/risk-settings`):
+
+- **Policy mode** — `general` (balanced) · `procurement` (tender review) · `regulated` (HIPAA/GDPR/DPDP) · `strict` (max sensitivity). One click to switch; persists across restarts.
+- **Watchlists** — add trusted vendors, blocked domains, or suspicious payment accounts. Persisted to a durable sink (Prisma when `DATABASE_URL` is set, else an atomic JSON-file store).
+
+```bash
+curl -s localhost:4100/api/risk/policy-mode -X POST -H 'content-type: application/json' -d '{ "mode": "procurement" }'
+curl -s localhost:4100/api/risk/watchlists -X POST -H 'content-type: application/json' \
+  -d '{ "list": "blockedDomains", "values": ["phish.example", "evil.test"] }'
+```
+
+### Step 6 — Review a flagged case
+
+When a scan flags something that needs a human, triage it with `shield.review_case` (signature verified on intake) — records an `approve` / `block` / `defer` decision that gets attached to the exported report. Past reviews are listed on the `/risk-settings` page and at `GET /api/risk/reviews`.
+
+### Step 7 (optional) — PR risk review + browser extension
+
+- **Pull requests:** enable `.github/workflows/jak-shield-pr-review.yml` (disabled by default — remove the `false &&` guard) to auto-comment on PRs with a code-risk verdict. Or run the CLI: `jak-shield-pr-review --repo=owner/repo --pr=42 --fail-on=block`.
+- **Browsing:** load `apps/extension` as an unpacked Chrome extension (dev mode), point it at your API in Options — it badges every navigation with the signed verdict and can block high-risk URLs behind a review interstitial.
+
+> Every verdict is a **detector signal, not an authoritative verdict** — a green result is never a safety guarantee. The disclaimers say so explicitly.
+
+---
+
 ## ✨ What you get
 
 <table>
@@ -347,7 +428,7 @@ Every signal carries a required `confidence` + optional `citation` (the honesty-
 
 **MCP tools:** `shield.scan_risk` · `shield.scan_tender` · `shield.scan_code` · `shield.scan_url` · `shield.explain_risk` (evidence tree + `signature_valid`) · `shield.set_policy_mode` · `shield.create_watchlist` · `shield.review_case` (human triage of a signed case, signature verified on intake) · `shield.export_report` (JSON / text signed report with linked reviews). Scan tools return a **tamper-evident, HMAC-signed `RiskCase`**.
 
-**REST API:** `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`, `GET/POST /api/risk/policy-mode`, `GET /api/risk/watchlists` + `POST/PUT /api/risk/watchlists`, `GET /api/risk/reviews`, `POST /api/risk/report` (`format=json|pdf|text` — PDF is a signed, evidence-backed attachment). **Dashboard:** a `Risk scanner` page (`/risk-cases`) with action badge, per-signal evidence drill-down, and a "Verify signature" button.
+**REST API:** `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`, `GET/POST /api/risk/policy-mode`, `GET /api/risk/watchlists` + `POST/PUT /api/risk/watchlists`, `GET /api/risk/reviews`, `POST /api/risk/report` (`format=json|pdf|text` — PDF is a signed, evidence-backed attachment). **Dashboard:** a `Risk scanner` page (`/risk-cases`) — action badge, per-signal evidence drill-down, "Verify signature", and one-click **PDF / JSON / Text report download** — plus a `Risk settings` page (`/risk-settings`) for policy mode, watchlists, and the case-review log.
 
 **Phase 2 surfaces:**
 

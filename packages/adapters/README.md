@@ -33,7 +33,7 @@ Every adapter exposes the same four operations (this is intentional — once you
 
 Plus a **`gate(tool)`** wrapper in every adapter that wraps an existing tool so its invocations are evaluated by JAK Shield first — block → throws, requires_approval → throws with approval_id, redact → invokes the inner tool with redacted args.
 
-The full MCP surface (20 `shield.*` tools + 24 connectors + capability tokens + signed decisions) is only exposed via the MCP protocol itself. Adapters trade completeness for portability.
+The full MCP surface (35 `shield.*` tools + 13 connectors + capability tokens + signed decisions) is only exposed via the MCP protocol itself. Adapters trade completeness for portability.
 
 ## Build all adapters
 

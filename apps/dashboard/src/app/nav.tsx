@@ -24,6 +24,7 @@ const sections: { heading: string; links: { href: string; label: string }[] }[] 
       { href: '/connectors', label: 'Connectors' },
       { href: '/credentials', label: 'Credentials' },
       { href: '/policies', label: 'Policies' },
+      { href: '/risk-settings', label: 'Risk settings' },
       { href: '/api-keys', label: 'API keys' },
     ],
   },

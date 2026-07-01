@@ -2,7 +2,18 @@
 
 import { useState } from 'react';
 
-const API = process.env.NEXT_PUBLIC_SHIELD_API ?? 'http://localhost:4100';
+// All risk routes are public (no resolveAuth), so we call them through the
+// Next proxy as relative paths with credentials — consistent with the rest
+// of the app and auth-safe if they ever gain a preHandler.
+async function postRaw(path: string, body: unknown, init?: RequestInit) {
+  return fetch(path, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    ...init,
+  });
+}
 
 type RiskCase = {
   caseId: string;
@@ -36,20 +47,17 @@ export default function RiskCasesPage() {
   const [verified, setVerified] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [reporting, setReporting] = useState(false);
 
   async function runScan() {
     setLoading(true);
     setError(null);
     setVerified(null);
     try {
-      const res = await fetch(`${API}/api/risk/scan`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          artifact: { kind, content },
-          policyMode: mode,
-          watchlists: { trustedVendors: [], blockedDomains: blocked.split(',').map((s) => s.trim()).filter(Boolean), suspiciousPaymentAccounts: [] },
-        }),
+      const res = await postRaw('/api/risk/scan', {
+        artifact: { kind, content },
+        policyMode: mode,
+        watchlists: { trustedVendors: [], blockedDomains: blocked.split(',').map((s) => s.trim()).filter(Boolean), suspiciousPaymentAccounts: [] },
       });
       if (!res.ok) throw new Error(`scan failed: ${res.status} ${await res.text()}`);
       setResult((await res.json()) as RiskCase);
@@ -63,12 +71,32 @@ export default function RiskCasesPage() {
 
   async function verify() {
     if (!result) return;
-    const res = await fetch(`${API}/api/risk/verify`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(result),
-    });
+    const res = await postRaw('/api/risk/verify', result);
     setVerified((await res.json()).valid === true);
+  }
+
+  async function downloadReport(format: 'pdf' | 'json' | 'text') {
+    if (!result) return;
+    setReporting(true);
+    setError(null);
+    try {
+      const res = await postRaw('/api/risk/report', { risk_case: result, format });
+      if (!res.ok) throw new Error(`report failed: ${res.status} ${await res.text()}`);
+      const blob = await res.blob();
+      const ext = format === 'pdf' ? 'pdf' : format === 'text' ? 'txt' : 'json';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `jak-shield-${result.caseId}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReporting(false);
+    }
   }
 
   return (
@@ -119,8 +147,14 @@ export default function RiskCasesPage() {
             <span>risk <strong>{result.risk}</strong></span>
             <span className="muted">decidedBy <code>{result.provenance?.decidedBy ?? '—'}</code></span>
             {result.compliance.length > 0 && <span>compliance {result.compliance.map((c) => <code key={c} style={{ marginRight: 4 }}>{c}</code>)}</span>}
-            <button className="btn" style={{ marginLeft: 'auto' }} onClick={verify}>Verify signature</button>
-            {verified !== null && <span className={verified ? 'muted' : ''} style={{ color: verified ? '#15803d' : '#b91c1c' }}>{verified ? '✓ valid' : '✗ invalid'}</span>}
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="btn" onClick={verify}>Verify signature</button>
+              {verified !== null && <span className={verified ? 'muted' : ''} style={{ color: verified ? '#15803d' : '#b91c1c' }}>{verified ? '✓ valid' : '✗ invalid'}</span>}
+              <span className="muted" style={{ fontSize: 12 }}>report:</span>
+              <button className="btn" disabled={reporting} onClick={() => downloadReport('pdf')}>PDF</button>
+              <button className="btn" disabled={reporting} onClick={() => downloadReport('json')}>JSON</button>
+              <button className="btn" disabled={reporting} onClick={() => downloadReport('text')}>Text</button>
+            </div>
           </div>
 
           {result.safeAlternative && (
