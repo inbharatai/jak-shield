@@ -15,6 +15,7 @@ const sections: { heading: string; links: { href: string; label: string }[] }[] 
       { href: '/audit-search', label: 'Audit search' },
       { href: '/blocked', label: 'Blocked' },
       { href: '/redactions', label: 'Redactions' },
+      { href: '/risk-cases', label: 'Risk scanner' },
     ],
   },
   {

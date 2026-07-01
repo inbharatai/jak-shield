@@ -17,6 +17,7 @@
     "mcp:stdio": "pnpm --filter @jak-shield/mcp-server dev:stdio",
     "mcp:http": "pnpm --filter @jak-shield/mcp-server dev:http",
     "bench": "pnpm --filter @jak-shield/mcp-server build && pnpm --filter @jak-shield/bench bench",
+    "smoke": "pnpm --filter @jak-shield/mcp-server build && pnpm --filter @jak-shield/bench smoke",
     "package:claude-desktop": "node packaging/claude-desktop/build.js"
   },
   "devDependencies": {

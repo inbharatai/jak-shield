@@ -13,6 +13,7 @@
     { "path": "../approval-gateway" },
     { "path": "../connectors/registry" },
     { "path": "../connectors/bundle" },
-    { "path": "../auth" }
+    { "path": "../auth" },
+    { "path": "../risk-detectors" }
   ]
 }

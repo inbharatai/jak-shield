@@ -4,16 +4,18 @@
 
 # JAK Shield
 
-### **The universal security gateway for AI agents.**
+### **The universal security gateway for AI agents — and a universal risk detector for everything they touch.**
 
 *Every Claude / OpenAI / Cursor / VS Code / LangChain / CrewAI tool call passes through Shield first.<br/>Block destructive actions, redact PII, detect prompt injection, require human approval — before the agent touches the real world.<br/>Override with scrutiny when you know better. Pause for bounded ops windows. **CRITICAL rules** (`rm -rf /`, `DROP TABLE`, prod-deploy, payments) **never yield.***
+
+*New in v0.3 — **universal risk detectors**: scan tenders, emails, source code, URLs, and media for scams, procurement fraud, hardcoded secrets, phishing, and unsafe code — the same signed-decision / audit / approval spine, now applied to **artifacts**, not just tool calls.*
 
 <br/>
 
 [![Release](https://img.shields.io/github/v/release/inbharatai/jak-shield?style=for-the-badge&logo=github&color=7C3AED)](../../releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/inbharatai/jak-shield/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-179%20passing-brightgreen?style=for-the-badge)](#-test--benchmark-results)
-[![Adversarial Bench](https://img.shields.io/badge/adversarial%20bench-45%2F45-brightgreen?style=for-the-badge)](./bench/scenarios.json)
+[![Tests](https://img.shields.io/badge/tests-212%20passing-brightgreen?style=for-the-badge)](#-test--benchmark-results)
+[![Adversarial Bench](https://img.shields.io/badge/adversarial%20bench-56%2F56-brightgreen?style=for-the-badge)](./bench/scenarios.json)
 [![Decision Latency](https://img.shields.io/badge/p95%20latency-~2.3ms-blue?style=for-the-badge)](./bench/perf-bench.mjs)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](./LICENSE)
 
@@ -305,6 +307,47 @@ curl -L -o jak-shield.mcpb https://github.com/inbharatai/jak-shield/releases/dow
 </td>
 </tr>
 </table>
+
+---
+
+## 🌐 Universal risk detectors (Phase 1 — new)
+
+JAK Shield doesn't only gate *tool calls* — it also scores **artifacts**: tenders, emails, source code, URLs, and (in Phase 2) media/deepfakes. The same signed, auditable evidence spine runs whether you scan a tender PDF standalone *or* it's attached to a `gmail.send_email` the engine is about to gate.
+
+```
+Artifact (tender/email/code/URL) ──► shield.scan_*  ──► scan() [async, packs run]
+                                                     │  aggregates RiskFinding[] → signed RiskCase
+                                                     ▼
+                                (a) standalone report      (b) findings fed into decide() stage 5.5 [sync, O(n)]
+                                to dashboard / export       → block / requires_approval / fall-through
+```
+
+**Detector packs (Phase 1):**
+
+| Pack | Covers | Signals (examples) | Reuses |
+|---|---|---|---|
+| `tender-risk` | Tender / RFP JSON or free text | short deadline, EMD to private account, over-specific eligibility, dept/domain mismatch, recently-edited PDF metadata, round-figure amounts, lexical single-bidder / conflict patterns | lexical-only (vendor-graph + bid-patterns are honest Phase-2 stubs) |
+| `scam` | Email / document | advance-fee, overpayment, urgency, impersonation, "wire before clearance", gift-card, watchlisted payment account | delegates URL reputation to `url-risk` via the registry |
+| `code-risk` | Source code | AWS/GitHub/Stripe keys (via `detectSecrets`), `curl | bash`, dangerous SQL/shell, eval/exec, missing rate-limit, risky dependency | `@jak-shield/dlp` + shared dangerous-shell/sql matchers |
+| `url-risk` | URLs | denylisted host, punycode/typosquat, IP-literal, embedded credentials, suspicious TLD, insecure login form | `configs/policies/default.yaml` browser denylist + `browser-scrape` patterns |
+| `deepfake` | Image / media | **Phase 2 stub** — returns score 0 + a "media-forensics provider not configured" disclaimer. Never overclaims accuracy. | — |
+
+Every signal carries a required `confidence` + optional `citation` (the honesty-note pattern from our compliance module — hints, not legal determinations). Scores combine via **Noisy-OR** over `weight × confidence`.
+
+**Policy modes** tune detector sensitivity and the approval/block thresholds — applied per-scan, not globally baked:
+
+| Mode | Approval | Block | Sensitivity | Use |
+|---|---|---|---|---|
+| `general` | 0.70 | 0.90 | 1.00 | balanced default |
+| `procurement` | 0.50 | 0.85 | 1.15 | tender / RFP review |
+| `regulated` | 0.55 | 0.80 | 1.25 | HIPAA / GDPR / DPDP-style |
+| `strict` | 0.40 | 0.80 | 1.40 | max sensitivity |
+
+**MCP tools:** `shield.scan_risk` · `shield.scan_tender` · `shield.scan_code` · `shield.scan_url` · `shield.explain_risk` (evidence tree + `signature_valid`) · `shield.set_policy_mode` · `shield.create_watchlist` · `shield.review_case` (human triage of a signed case, signature verified on intake). Scan tools return a **tamper-evident, HMAC-signed `RiskCase`**.
+
+**REST API:** `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`. **Dashboard:** a `Risk scanner` page (`/risk-cases`) with action badge, per-signal evidence drill-down, and a "Verify signature" button.
+
+**Honest Phase-1 limits (surfaced in disclaimers, not hidden):** `tender-risk` is heuristic + lexical — revolving-door vendor conflicts, historical bid-pattern collusion, and live GST/MCA/WHOIS registry validation are Phase 2. `url-risk` recently-registered-domain detection is heuristic-only (live WHOIS = Phase 2). `deepfake` ships as a non-claiming stub until a pluggable media-forensics provider lands. `scan()` is async (it does parsing/I/O) and lives behind the MCP tools; the `decide()` bridge is sync, findings-only, and costs 0 ms when no findings are present — so all existing tool-call behavior is unchanged.
 
 ---
 
@@ -609,15 +652,15 @@ These numbers come from `pnpm build && pnpm test && pnpm bench && node bench/per
 
 | Suite | Result |
 |---|---|
-| Clean build | **32/32 packages** ✅ |
-| Unit + security tests | **179 tests passing** (52 dlp + 67 policy-engine incl. 17 override/scrutiny + 15 shield-pause + 22 e2e security + 20 injection-v2 + 10 sign-decision + 8 observability) ✅ |
-| `pnpm bench` adversarial scenarios | **45/45 (100 %)** ✅ |
+| Clean build | **33/33 packages** ✅ |
+| Unit + security tests | **212 tests passing** (52 dlp + 73 policy-engine incl. 17 override/scrutiny + 15 shield-pause + 22 e2e security + 20 injection-v2 + 10 sign-decision + 6 decide-risk-bridge + 8 observability + 20 risk-detectors + 7 sign-risk-case) ✅ |
+| `pnpm bench` adversarial scenarios | **56/56 (100 %)** (45 tool-call + 11 artifact) ✅ |
 | `bench/perf-bench.mjs` (1000 iter, end-to-end through MCP stdio) | ~**860 dec/sec** · p50 ~**1.0 ms** · p95 ~**2.3 ms** · p99 ~**3.9 ms** · max ~**5.5 ms** ✅ — measured live, three runs, stable. Earlier README quoted **0.64 ms p95**; that measurement was from a faster prior environment and no longer reproduces, so it has been corrected. |
 | Decision SLO | p95 < 50 ms — **~21× margin** |
 
 ```text
 ========== JAK SHIELD ADVERSARIAL BENCHMARK ==========
-Overall: 45/45 (100.0%)
+Overall: 56/56 (100.0%)  (45 tool-call + 11 artifact scan)
   100%  ████████████████████  injection                  2/2
   100%  ████████████████████  injection-unicode          1/1
   100%  ████████████████████  injection-encoding         1/1

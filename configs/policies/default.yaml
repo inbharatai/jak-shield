@@ -34,3 +34,38 @@ classifier:
 
 approvals:
   default_ttl_seconds: 86400  # 24 hours
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Universal risk-detector policy modes (consumed by shield.scan_* / scan()).
+# These tune detector sensitivity and the approval/block thresholds used to
+# aggregate per-pack findings into a case verdict. The resolver in
+# packages/risk-detectors/src/shared/policy-mode.ts mirrors these values; this
+# block is the declarative source of truth a control center can override.
+# ─────────────────────────────────────────────────────────────────────────────
+policy_modes:
+  general:                     # balanced defaults for everyday agent + content scanning
+    approval_threshold: 0.70
+    block_threshold: 0.90
+    sensitivity: 1.00
+  procurement:                 # tightened for tender / RFP review
+    approval_threshold: 0.50
+    block_threshold: 0.85
+    sensitivity: 1.15
+  regulated:                   # HIPAA / GDPR / DPDP-style: high sensitivity, low block threshold
+    approval_threshold: 0.55
+    block_threshold: 0.80
+    sensitivity: 1.25
+  strict:                      # everything is suspect: max sensitivity, veto at 0.80
+    approval_threshold: 0.40
+    block_threshold: 0.80
+    sensitivity: 1.40
+
+default_policy_mode: general
+
+# Watchlists injected into scan() via ScanOptions.watchlists (control layer:
+# shield.create_watchlist / dashboard). Detector packs are pure functions of
+# (artifact, watchlists), so these stay testable and tenant-scoped.
+watchlists:
+  trusted_vendors: []           # e.g. acme-corp — suppresses vendor-impersonation noise
+  blocked_domains: []           # e.g. evil.example — forces url-risk escalation
+  suspicious_payment_accounts: [] # e.g. acct-999 — flags scam payment routing (case-sensitive)

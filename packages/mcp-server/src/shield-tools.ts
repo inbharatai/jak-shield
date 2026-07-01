@@ -26,7 +26,17 @@ import { detectSecrets } from '@jak-shield/dlp';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
 import { getAuditLogger } from '@jak-shield/audit-log';
 import { listConnectorTools } from '@jak-shield/connectors-registry';
-import { decisionToJson, verifyDecisionSignature } from '@jak-shield/core';
+import { decisionToJson, verifyDecisionSignature, verifyRiskCaseSignature, newId } from '@jak-shield/core';
+import {
+  scan,
+  getWatchlists,
+  setWatchlists,
+  addToWatchlist,
+  getCurrentPolicyMode,
+  setCurrentPolicyMode,
+  POLICY_MODES,
+} from '@jak-shield/risk-detectors';
+import type { ArtifactKind, ArtifactRef, PolicyMode, RiskCase, Watchlists } from '@jak-shield/risk-detectors';
 import {
   acceptOverride,
   activePauseFor,
@@ -58,6 +68,21 @@ const ContextSchema = z.object({
   sessionId: z.string().optional(),
   clientName: z.string().optional(),
 }).optional();
+
+/** Reusable artifact descriptor for the shield.scan_* tools. */
+const ArtifactSchema = z.object({
+  kind: z.enum(['tender', 'code', 'url', 'email', 'document', 'image', 'deepfake']),
+  content: z.string().optional().describe('Inline text content (tender text, source code, email body, raw URL).'),
+  url: z.string().optional().describe('URL for url-kind artifacts (also accepted as content).'),
+  name: z.string().optional(),
+  mimeType: z.string().optional(),
+  sizeBytes: z.number().optional(),
+  contentRefId: z.string().optional().describe('Reference id for large content already staged with the server.'),
+});
+
+function artifactFrom(raw: { kind: ArtifactKind; content?: string; url?: string; name?: string; mimeType?: string; sizeBytes?: number; contentRefId?: string }): ArtifactRef {
+  return { kind: raw.kind, content: raw.content, url: raw.url, name: raw.name, mimeType: raw.mimeType, sizeBytes: raw.sizeBytes, contentRefId: raw.contentRefId };
+}
 
 export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   {
@@ -664,6 +689,185 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         /* audit failures shouldn't block the response */
       }
       return { ok: true, session: sessionId, was_active: wasActive };
+    },
+  },
+
+  // ─── Universal risk detectors (v0.4: scan artifacts, not just tool calls) ──
+
+  {
+    name: 'shield.scan_risk',
+    description: 'Scan ANY artifact (tender, email, code, URL, document, image) for risk using all matching detector packs. Returns a signed RiskCase with score, signals, recommended action, and compliance tags. Packs are auto-selected from artifact.kind.',
+    inputSchema: z.object({ artifact: ArtifactSchema, context: ContextSchema }),
+    async handler(input) {
+      const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const riskCase = await scan(artifactFrom(i.artifact), {
+        watchlists: getWatchlists(),
+        policyMode: getCurrentPolicyMode(),
+        tenantId: ctx.tenantId,
+      });
+      return riskCase;
+    },
+  },
+  {
+    name: 'shield.scan_tender',
+    description: 'Scan a tender / RFP artifact for procurement fraud signals: short deadline, EMD to a private account, tailored eligibility, department/domain mismatch, recently-edited PDF metadata, single-bidder shape, evaluator/bidder overlap. Returns a signed RiskCase.',
+    inputSchema: z.object({ artifact: ArtifactSchema, context: ContextSchema }),
+    async handler(input) {
+      const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const riskCase = await scan(artifactFrom(i.artifact), {
+        packs: ['tender-risk'],
+        watchlists: getWatchlists(),
+        policyMode: getCurrentPolicyMode(),
+        tenantId: ctx.tenantId,
+      });
+      return riskCase;
+    },
+  },
+  {
+    name: 'shield.scan_code',
+    description: 'Scan source code for risk: hardcoded secrets (reuses the DLP secret detector), dangerous shell/SQL/eval patterns, insecure auth, missing rate limits, destructive migrations, unpinned sensitive deps. Plugs into GitHub PR review, Cursor, VS Code. Returns a signed RiskCase.',
+    inputSchema: z.object({ artifact: ArtifactSchema, context: ContextSchema }),
+    async handler(input) {
+      const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const riskCase = await scan(artifactFrom(i.artifact), {
+        packs: ['code-risk'],
+        watchlists: getWatchlists(),
+        policyMode: getCurrentPolicyMode(),
+        tenantId: ctx.tenantId,
+      });
+      return riskCase;
+    },
+  },
+  {
+    name: 'shield.scan_url',
+    description: 'Scan a URL for phishing/risk signals: disallowed schemes, denylisted hosts, bare-IP hosts, punycode, embedded credentials, suspicious TLDs, insecure login pages, typosquatting of well-known brands. Returns a signed RiskCase.',
+    inputSchema: z.object({ artifact: ArtifactSchema, context: ContextSchema }),
+    async handler(input) {
+      const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const riskCase = await scan(artifactFrom(i.artifact), {
+        packs: ['url-risk'],
+        watchlists: getWatchlists(),
+        policyMode: getCurrentPolicyMode(),
+        tenantId: ctx.tenantId,
+      });
+      return riskCase;
+    },
+  },
+  {
+    name: 'shield.explain_risk',
+    description: 'Run a full risk scan and return the complete evidence tree: every signal, its source, confidence, validators, the aggregate score, recommended action, compliance tags, and signature validity. Use this to render "why was this flagged?" UIs for tenders, emails, code, and URLs.',
+    inputSchema: z.object({ artifact: ArtifactSchema, context: ContextSchema }),
+    async handler(input) {
+      const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const riskCase = await scan(artifactFrom(i.artifact), {
+        watchlists: getWatchlists(),
+        policyMode: getCurrentPolicyMode(),
+        tenantId: ctx.tenantId,
+      });
+      return {
+        case_id: riskCase.caseId,
+        artifact_id: riskCase.artifactId,
+        recommended_action: riskCase.recommendedAction,
+        risk: riskCase.risk,
+        score: riskCase.score,
+        safe_alternative: riskCase.safeAlternative,
+        compliance: riskCase.compliance,
+        findings: riskCase.findings.map((f) => ({
+          detector_pack: f.detectorPack,
+          score: f.score,
+          recommended_action: f.recommendedAction,
+          disclaimer: f.disclaimer,
+          signals: f.signals,
+        })),
+        provenance: riskCase.provenance,
+        signature: riskCase.signature,
+        signature_valid: verifyRiskCaseSignature(riskCase),
+      };
+    },
+  },
+  {
+    name: 'shield.set_policy_mode',
+    description: 'Set the active risk policy mode. Modes tune detector sensitivity and the approval/block thresholds: general (balanced), procurement (tightened for tender/RFP review), regulated (HIPAA/GDPR/DPDP-style), strict (max sensitivity). Returns the resolved thresholds.',
+    inputSchema: z.object({
+      mode: z.enum(['general', 'procurement', 'regulated', 'strict']),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { mode: PolicyMode; context?: Record<string, string> };
+      const cfg = setCurrentPolicyMode(i.mode);
+      try {
+        await getAuditLogger().log({
+          tenantId: makeContext(ctxFrom(i.context)).tenantId,
+          action: AuditAction.POLICY_DECISION,
+          severity: AuditSeverity.INFO,
+          resource: `policy-mode:${i.mode}`,
+          details: { approvalThreshold: cfg.approvalThreshold, blockThreshold: cfg.blockThreshold, sensitivity: cfg.sensitivity },
+        });
+      } catch { /* audit failures shouldn't block the response */ }
+      return { ok: true, available_modes: POLICY_MODES, ...cfg };
+    },
+  },
+  {
+    name: 'shield.create_watchlist',
+    description: 'Add entries to a watchlist that detector packs consult. Lists: trustedVendors (whitelisted partners), blockedDomains (denylisted hosts), suspiciousPaymentAccounts (accounts flagged for scam/payment-fraud signals). Entries are lowercased (except payment accounts). Audit-logged.',
+    inputSchema: z.object({
+      list: z.enum(['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts']),
+      values: z.array(z.string()).min(1),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { list: keyof Watchlists; values: string[]; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      addToWatchlist(i.list, i.values);
+      try {
+        await getAuditLogger().log({
+          tenantId: ctx.tenantId,
+          action: AuditAction.POLICY_DECISION,
+          severity: AuditSeverity.INFO,
+          resource: `watchlist:${i.list}`,
+          details: { added: i.values.length, values: i.values },
+        });
+      } catch { /* audit failures shouldn't block the response */ }
+      return { ok: true, list: i.list, current: getWatchlists()[i.list] };
+    },
+  },
+  {
+    name: 'shield.review_case',
+    description: 'Open a human-review record for a previously-scanned RiskCase. Returns the case plus a review scaffold (id, status=pending) so a procurement officer / admin / legal can triage flagged tenders, emails, or code. The case signature is verified on intake to detect tampering.',
+    inputSchema: z.object({
+      risk_case: z.record(z.unknown()).describe('The full signed RiskCase returned by a shield.scan_* tool.'),
+      decision: z.enum(['approve', 'block', 'defer']).default('defer').describe('Reviewer verdict. defer leaves the case open.'),
+      reviewer: z.string().describe('Id/name of the human reviewer. Logged.'),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { risk_case: RiskCase; decision: 'approve' | 'block' | 'defer'; reviewer: string; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const signatureValid = verifyRiskCaseSignature(i.risk_case);
+      const reviewId = newId('rev');
+      try {
+        await getAuditLogger().log({
+          tenantId: ctx.tenantId,
+          action: AuditAction.POLICY_DECISION_OVERRIDDEN,
+          severity: i.decision === 'block' ? AuditSeverity.WARN : AuditSeverity.INFO,
+          resource: 'risk-case:review',
+          details: { caseId: i.risk_case.caseId, reviewId, decision: i.decision, reviewer: i.reviewer, signatureValid },
+        });
+      } catch { /* audit failures shouldn't block the response */ }
+      return {
+        ok: true,
+        review_id: reviewId,
+        case_id: i.risk_case.caseId,
+        signature_valid: signatureValid,
+        decision: i.decision,
+        reviewer: i.reviewer,
+        note: signatureValid ? 'Case signature verified.' : 'WARNING: case signature did not verify — artifact may have been tampered with.',
+      };
     },
   },
 ];

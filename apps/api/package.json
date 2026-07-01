@@ -18,6 +18,7 @@
     "@jak-shield/audit-log": "workspace:*",
     "@jak-shield/approval-gateway": "workspace:*",
     "@jak-shield/policy-engine": "workspace:*",
+    "@jak-shield/risk-detectors": "workspace:*",
     "@jak-shield/openai-classifier": "workspace:*",
     "@jak-shield/connectors-registry": "workspace:*",
     "@jak-shield/connectors-bundle": "workspace:*",

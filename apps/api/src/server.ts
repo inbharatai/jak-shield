@@ -20,6 +20,7 @@ import { credentialRoutes } from './routes/credentials.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { auditSearchRoutes } from './routes/audit-search.js';
 import { billingRoutes } from './routes/billing.js';
+import { riskRoutes } from './routes/risk.js';
 import { metricsRoute } from './routes/metrics.js';
 import { rateLimitMiddleware } from './middleware/rate-limit.js';
 
@@ -75,6 +76,7 @@ async function main(): Promise<void> {
   app.register(apiKeyRoutes, { prefix: '/api/api-keys' });
   app.register(analyticsRoutes, { prefix: '/api/analytics' });
   app.register(billingRoutes, { prefix: '/api/billing' });
+  app.register(riskRoutes, { prefix: '/api/risk' });
   app.register(sseRoutes, { prefix: '/api/stream' });
 
   // Graceful shutdown.

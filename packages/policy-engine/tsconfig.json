@@ -11,6 +11,7 @@
     { "path": "../core" },
     { "path": "../dlp" },
     { "path": "../prompt-shield" },
-    { "path": "../observability" }
+    { "path": "../observability" },
+    { "path": "../risk-detectors" }
   ]
 }

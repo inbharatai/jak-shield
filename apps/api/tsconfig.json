@@ -10,6 +10,7 @@
     { "path": "../../packages/audit-log" },
     { "path": "../../packages/approval-gateway" },
     { "path": "../../packages/policy-engine" },
+    { "path": "../../packages/risk-detectors" },
     { "path": "../../packages/openai-classifier" },
     { "path": "../../packages/connectors/registry" },
     { "path": "../../packages/connectors/bundle" },

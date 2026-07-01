@@ -99,6 +99,67 @@ export function verifyDecisionSignature(d: PolicyDecision): boolean {
 }
 
 /**
+ * Tamper-evident signing for `RiskCase` (the artifact-scan analogue of
+ * `PolicyDecision`). Defined in `core` so detectors sign with the same secret +
+ * rotation machinery as tool-call decisions, but kept structurally typed so
+ * `core` does NOT depend on `@jak-shield/risk-detectors` (which depends on
+ * `core` — a structural type breaks that cycle cleanly).
+ *
+ * Signed fields mirror the `PolicyDecision` precedent: the load-bearing verdict
+ * (score / action / risk / caseId / artifactId) plus the `provenanceEvidence`
+ * projection (the flattened signals). Raw `findings[]` are NOT signed — their
+ * `disclaimer` strings are non-load-bearing and would bloat the canonical form.
+ */
+export interface RiskCaseCanonical {
+  artifactId: string;
+  score: number;
+  recommendedAction: string;
+  risk: string;
+  safeAlternative?: string;
+  caseId: string;
+  compliance?: string[];
+  provenance?: { evidence: Evidence[] };
+}
+
+function canonicalRiskCase(c: RiskCaseCanonical): string {
+  const obj: Record<string, unknown> = {
+    artifactId: c.artifactId,
+    score: c.score,
+    recommendedAction: c.recommendedAction,
+    risk: c.risk,
+    caseId: c.caseId,
+  };
+  if (c.safeAlternative !== undefined) obj.safeAlternative = c.safeAlternative;
+  if (c.compliance !== undefined) obj.compliance = c.compliance;
+  if (c.provenance) {
+    obj.provenanceEvidence = c.provenance.evidence.map((e: Evidence) => ({
+      source: e.source,
+      detail: e.detail,
+      weight: e.weight,
+      validators: e.validators,
+    }));
+  }
+  return stableStringify(obj);
+}
+
+export function signRiskCase<C extends RiskCaseCanonical>(c: C): C {
+  const sig = createHmac('sha256', currentSecret()).update(canonicalRiskCase(c)).digest('hex');
+  return { ...c, signature: sig };
+}
+
+export function verifyRiskCaseSignature(c: RiskCaseCanonical & { signature?: string }): boolean {
+  if (!c.signature) return false;
+  const a = Buffer.from(c.signature, 'hex');
+  for (const sec of [currentSecret(), previousSecret()]) {
+    if (!sec) continue;
+    const expected = createHmac('sha256', sec).update(canonicalRiskCase(c)).digest('hex');
+    const b = Buffer.from(expected, 'hex');
+    if (a.length === b.length && timingSafeEqual(a, b)) return true;
+  }
+  return false;
+}
+
+/**
  * Boot-time assertion. Call from each service entrypoint. Throws if we're
  * running in production but no signing secret has been configured — this
  * prevents an accidental deploy that emits silently-unverifiable decisions.

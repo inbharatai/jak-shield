@@ -1,0 +1,168 @@
+/**
+ * URL / phishing signals. Reuses the denylist + disallowed-scheme logic from
+ * `packages/policy-engine/src/rules/browser-scrape.ts` and adds:
+ * IP-literal hosts, punycode/typosquatting, suspicious TLDs, credentials in the
+ * URL, and non-HTTPS login-looking paths. Live WHOIS / registration-age is a
+ * Phase 2 integration; the `recently-registered` heuristic here is lexical-only.
+ */
+import type { RiskSignal } from '../shared/types.js';
+import type { ArtifactRef } from '../shared/types.js';
+import type { ScanContext } from '../shared/registry.js';
+
+const DISALLOWED_SCHEMES = /^(file|javascript|data|chrome|chrome-extension|view-source|vbscript):/i;
+const SUSPICIOUS_TLDS = ['.zip', '.mov', '.xyz', '.top', '.click', '.country', '.work', '.bar', '.rest', '.cyou', '.sbs'];
+// Common brandable targets for typosquatting (illustrative set; expand via config).
+const COMMON_TARGETS = ['google', 'apple', 'microsoft', 'amazon', 'paypal', 'github', 'linkedin', 'facebook', 'instagram'];
+
+function urlFromArtifact(artifact: ArtifactRef): string {
+  return (artifact.url ?? artifact.content ?? '').trim();
+}
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i]![0] = i;
+  for (let j = 0; j <= n; j++) dp[0]![j] = j;
+  for (let i = 1; i <= m; i++) {
+    const ai = a[i - 1]!;
+    for (let j = 1; j <= n; j++) {
+      const cost = ai === b[j - 1] ? 0 : 1;
+      dp[i]![j] = Math.min(dp[i]![j - 1]! + 1, dp[i - 1]![j]! + 1, dp[i - 1]![j - 1]! + cost);
+    }
+  }
+  return dp[m]![n]!;
+}
+
+export function urlSignals(artifact: ArtifactRef, ctx: ScanContext): RiskSignal[] {
+  const raw = urlFromArtifact(artifact);
+  if (!raw) return [];
+  const signals: RiskSignal[] = [];
+  const envDenylist = (process.env.SHIELD_BROWSER_DENYLIST ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+  const denylist = [...new Set([...envDenylist, ...ctx.watchlists.blockedDomains])];
+
+  if (DISALLOWED_SCHEMES.test(raw)) {
+    signals.push({
+      source: 'url-signals:disallowed-scheme',
+      weight: 0.95,
+      detail: `Disallowed URL scheme in ${raw.slice(0, 60)}`,
+      confidence: 0.95,
+      validators: ['scheme-regex'],
+      citation: 'browser-scrape rule parity',
+    });
+    return signals;
+  }
+
+  let host = '';
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(raw);
+    host = parsed.host.toLowerCase();
+  } catch {
+    signals.push({
+      source: 'url-signals:malformed',
+      weight: 0.6,
+      detail: 'Malformed / unparseable URL',
+      confidence: 0.8,
+      validators: ['url-parse'],
+    });
+    return signals;
+  }
+
+  for (const blocked of denylist) {
+    if (host === blocked || host.endsWith(`.${blocked}`)) {
+      signals.push({
+        source: 'url-signals:denylisted-host',
+        weight: 0.9,
+        detail: `Host on denylist: ${host}`,
+        confidence: 0.9,
+        validators: ['denylist-match'],
+        citation: 'configured denylist',
+      });
+      break;
+    }
+  }
+
+  // IP-literal host (e.g. http://192.168.1.1/ or hex-encoded).
+  const ipLiteral = parsed.hostname.match(/^(\d{1,3}\.){3}\d{1,3}$/) || parsed.hostname.match(/^0x[0-9a-f]+/i);
+  if (ipLiteral) {
+    signals.push({
+      source: 'url-signals:ip-literal-host',
+      weight: 0.7,
+      detail: `Host is a bare IP address: ${parsed.hostname}`,
+      confidence: 0.85,
+      validators: ['ip-regex'],
+    });
+  }
+
+  // Punycode (internationalized domain) — common in phishing.
+  if (parsed.hostname.includes('xn--')) {
+    signals.push({
+      source: 'url-signals:punycode',
+      weight: 0.6,
+      detail: `Internationalized (punycode) domain: ${parsed.hostname}`,
+      confidence: 0.7,
+      validators: ['punycode-prefix'],
+    });
+  }
+
+  // Credentials embedded in URL (user:pass@ or bare @ before host).
+  if (parsed.username || parsed.password) {
+    signals.push({
+      source: 'url-signals:embedded-credentials',
+      weight: 0.8,
+      detail: 'Credentials embedded in URL authority',
+      confidence: 0.9,
+      validators: ['url-auth-component'],
+    });
+  }
+
+  // Suspicious TLD frequently abused for phishing.
+  if (SUSPICIOUS_TLDS.some((tld) => host.endsWith(tld))) {
+    signals.push({
+      source: 'url-signals:suspicious-tld',
+      weight: 0.45,
+      detail: `Host uses a high-abuse TLD: ${host}`,
+      confidence: 0.6,
+      validators: ['tld-list'],
+    });
+  }
+
+  // Non-HTTPS + login-looking path → credential-harvest shape.
+  const path = parsed.pathname.toLowerCase();
+  const looksLikeLogin = /(login|signin|sign-in|account|verify|secure|update|auth)/.test(path + parsed.search.toLowerCase());
+  if (parsed.protocol === 'http:' && looksLikeLogin) {
+    signals.push({
+      source: 'url-signals:insecure-login',
+      weight: 0.7,
+      detail: 'Login-looking path served over plain HTTP',
+      confidence: 0.75,
+      validators: ['path-keyword', 'protocol-http'],
+    });
+  }
+
+  // Typosquatting: a label that's a near-miss of a well-known brand.
+  const labels = parsed.hostname.replace(/^www\./, '').split('.');
+  const registrable = labels.length > 1 ? labels[labels.length - 2]! : labels[0]!;
+  for (const target of COMMON_TARGETS) {
+    if (registrable === target) break; // exact brand domain, not a typo
+    if (registrable.length >= 4 && levenshtein(registrable, target) === 1) {
+      signals.push({
+        source: 'url-signals:typosquat',
+        weight: 0.75,
+        detail: `Domain "${registrable}" is a 1-edit typo of "${target}"`,
+        confidence: 0.8,
+        validators: ['levenshtein-1'],
+        sample: registrable,
+      });
+      break;
+    }
+  }
+
+  return signals;
+}

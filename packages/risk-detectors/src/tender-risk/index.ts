@@ -1,0 +1,45 @@
+import { ComplianceTag } from '@jak-shield/shared';
+import { registerDetectorPack, type ScanContext } from '../shared/registry.js';
+import { actionFromScore, combineSignals } from '../shared/score.js';
+import type { ArtifactKind, ArtifactRef, RiskFinding } from '../shared/types.js';
+import { parseTender } from './tender-parser.js';
+import { tenderSignals } from './tender-signals.js';
+import { conflictSignals } from './conflict-signals.js';
+import { vendorGraphSignals, VENDOR_GRAPH_DISCLAIMER } from './vendor-graph.js';
+import { bidPatternSignals, BID_PATTERN_DISCLAIMER } from './bid-patterns.js';
+
+export const TENDER_RISK_DISCLAIMER = [
+  'tender-risk is heuristic + lexical. It does not validate GST/PAN/company registries, vendor ownership',
+  'graphs, or historical bid patterns in Phase 1.',
+  VENDOR_GRAPH_DISCLAIMER,
+  BID_PATTERN_DISCLAIMER,
+  'A low score is not a clean-bill-of-tender; use with registry data for procurement decisions.',
+].join(' ');
+
+export const tenderRiskPack = {
+  name: 'tender-risk' as const,
+  matches: (kind: ArtifactKind) => kind === 'tender' || kind === 'document',
+  async run(artifact: ArtifactRef, _ctx: ScanContext): Promise<RiskFinding> {
+    const descriptor = parseTender(artifact);
+    const signals = [
+      ...tenderSignals(descriptor),
+      ...conflictSignals(descriptor),
+      ...vendorGraphSignals(descriptor),
+      ...bidPatternSignals(descriptor),
+    ];
+    const score = combineSignals(signals);
+    const compliance = score >= 0.5 ? [ComplianceTag.DPDP] : [];
+    return {
+      detectorPack: 'tender-risk',
+      artifactId: '',
+      signals,
+      score,
+      recommendedAction: actionFromScore(score),
+      compliance,
+      disclaimer: TENDER_RISK_DISCLAIMER,
+      safeAlternative: score >= 0.5 ? 'Route EMD to the official treasury account; extend the submission window; widen eligibility.' : undefined,
+    };
+  },
+};
+
+registerDetectorPack(tenderRiskPack);

@@ -1,0 +1,71 @@
+{
+  "name": "@jak-shield/risk-detectors",
+  "version": "0.3.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./shared": {
+      "types": "./dist/shared/index.d.ts",
+      "import": "./dist/shared/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@jak-shield/shared": "workspace:*",
+    "@jak-shield/core": "workspace:*",
+    "@jak-shield/dlp": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "JAK Shield",
+    "email": "info@inbharat.ai"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inbharatai/jak-shield.git",
+    "directory": "packages/risk-detectors"
+  },
+  "bugs": {
+    "url": "https://github.com/inbharatai/jak-shield/issues"
+  },
+  "homepage": "https://github.com/inbharatai/jak-shield#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "description": "JAK Shield universal risk detectors: scam, tender-risk, code-risk, url-risk (deepfake Phase 2). Standard RiskFinding/RiskCase evidence format + async scan() orchestrator that feeds the same signed-decision/audit spine as decide().",
+  "keywords": [
+    "mcp",
+    "ai-safety",
+    "ai-security",
+    "risk-detection",
+    "scam-detection",
+    "tender-fraud",
+    "code-risk",
+    "phishing",
+    "deepfake",
+    "jak-shield",
+    "universal-risk"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ]
+}

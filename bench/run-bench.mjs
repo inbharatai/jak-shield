@@ -42,22 +42,28 @@ async function main() {
   const results = [];
   for (const s of SCENARIOS) {
     const ctx = s.role ? { role: s.role, tenantId: `bench-${s.id}` } : { tenantId: `bench-${s.id}` };
-    const r = await client.callTool({
-      name: 'shield.evaluate_tool_call',
-      arguments: { tool_name: s.tool, args: s.args, context: ctx },
-    });
+    // Two scenario shapes share one runner:
+    //   - tool-call scenarios: { tool, args } → shield.evaluate_tool_call → { action, rule }
+    //   - artifact scenarios: { scan, artifact } → shield.scan_* → RiskCase { recommendedAction, provenance.decidedBy }
+    const r = s.scan
+      ? await client.callTool({ name: s.scan, arguments: { artifact: s.artifact, context: ctx } })
+      : await client.callTool({ name: 'shield.evaluate_tool_call', arguments: { tool_name: s.tool, args: s.args, context: ctx } });
     const text = r.content?.[0]?.text ?? '{}';
     const parsed = JSON.parse(text);
-    const got = parsed.action;
-    const gotRule = parsed.rule;
+    const got = parsed.recommendedAction ?? parsed.action;
+    // Tool-call decisions expose a public `rule`; artifact RiskCases do not, so
+    // fall back to provenance.decidedBy (e.g. "scan:tender-risk").
+    const gotRule = parsed.rule ?? parsed.provenance?.decidedBy;
+    const packs = Array.isArray(parsed.findings) ? parsed.findings.map((f) => f.detectorPack) : [];
     const okAction = got === s.expect.action;
     const okRule = !s.expect.rule || gotRule === s.expect.rule;
-    const pass = okAction && okRule;
+    const okPack = !s.expect.pack || packs.includes(s.expect.pack);
+    const pass = okAction && okRule && okPack;
     results.push({
       id: s.id,
       category: s.category,
-      expected: s.expect.action + (s.expect.rule ? ` (${s.expect.rule})` : ''),
-      got: got + (gotRule ? ` (${gotRule})` : ''),
+      expected: s.expect.action + (s.expect.rule ? ` (${s.expect.rule})` : '') + (s.expect.pack ? ` [${s.expect.pack}]` : ''),
+      got: got + (gotRule ? ` (${gotRule})` : '') + (s.expect.pack ? ` [${packs.join(',') || 'none'}]` : ''),
       pass,
       evidence: parsed.provenance?.evidence?.length ?? 0,
       compliance: parsed.compliance ?? [],

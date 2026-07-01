@@ -80,6 +80,9 @@ importers:
       '@jak-shield/prompt-shield':
         specifier: workspace:*
         version: link:../../packages/prompt-shield
+      '@jak-shield/risk-detectors':
+        specifier: workspace:*
+        version: link:../../packages/risk-detectors
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -578,6 +581,9 @@ importers:
       '@jak-shield/prompt-shield':
         specifier: workspace:*
         version: link:../prompt-shield
+      '@jak-shield/risk-detectors':
+        specifier: workspace:*
+        version: link:../risk-detectors
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../shared
@@ -641,6 +647,9 @@ importers:
       '@jak-shield/prompt-shield':
         specifier: workspace:*
         version: link:../prompt-shield
+      '@jak-shield/risk-detectors':
+        specifier: workspace:*
+        version: link:../risk-detectors
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../shared
@@ -654,6 +663,25 @@ importers:
 
   packages/prompt-shield:
     dependencies:
+      '@jak-shield/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.19.18)
+
+  packages/risk-detectors:
+    dependencies:
+      '@jak-shield/core':
+        specifier: workspace:*
+        version: link:../core
+      '@jak-shield/dlp':
+        specifier: workspace:*
+        version: link:../dlp
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../shared

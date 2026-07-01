@@ -6,6 +6,7 @@ import type {
   DecisionProvenance,
   Evidence,
 } from '@jak-shield/shared';
+import type { RiskFinding } from '@jak-shield/risk-detectors';
 import { allowDecision, approvalDecision, blockDecision, isHardBlock, redactDecision, signDecision } from '@jak-shield/core';
 import { detectPIIDeep } from '@jak-shield/dlp';
 import { detectInjectionV2, detectOffensiveCyberRequest } from '@jak-shield/prompt-shield';
@@ -36,6 +37,13 @@ export interface DecideOptions {
   skipInputScan?: boolean;
   /** Disable per-call tracking (used by tests). */
   noTracking?: boolean;
+  /**
+   * Pre-computed risk findings from `scan()` (artifact detectors). The bridge
+   * stage (5.5) consumes these as additional `Evidence` and may escalate the
+   * decision. Sync + O(n) — `decide()` never calls `scan()` (that would put
+   * async PDF parsing on the p95 path). Callers scan-then-call.
+   */
+  riskFindings?: RiskFinding[];
 }
 
 export function decide(req: ToolCallRequest, options: DecideOptions = {}): PolicyDecision {
@@ -304,6 +312,61 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
       const compliance = tagCompliance({ toolName: req.toolName, args: req.args });
       return finish({ ...decision, compliance }, `rule:${rule.name}`);
     }
+  }
+
+  // 5.5. Risk-findings bridge — consume externally-supplied scan() findings.
+  // Sync + O(n): only iterates a pre-computed RiskFinding[]. decide() never
+  // calls scan() (async artifact parsing stays behind shield.scan_*). When no
+  // findings are passed (all 60 benchmark scenarios + current callers), this
+  // stage is a complete no-op. Inserted before PII so a risky+PII artifact
+  // still sees the bridge before the PII short-circuit.
+  if (options.riskFindings && options.riskFindings.length > 0) {
+    let maxScore = 0;
+    let veto: RiskFinding | null = null;
+    for (const f of options.riskFindings) {
+      for (const sig of f.signals) {
+        evidence.push({
+          source: `risk:${sig.source}`,
+          weight: sig.weight,
+          detail: sig.detail,
+          field: sig.field,
+          confidence: sig.confidence,
+          validators: sig.validators,
+          sample: sig.sample,
+        });
+      }
+      if (f.score > maxScore) maxScore = f.score;
+      if (f.score >= 0.9 && f.recommendedAction === DecisionAction.BLOCK) veto = f;
+    }
+    aggregateRisk = Math.max(aggregateRisk, maxScore);
+
+    if (veto) {
+      const compliance = [...new Set(options.riskFindings.flatMap((f) => f.compliance))];
+      return finish(
+        blockDecision(
+          `Risky artifact blocked by ${veto.detectorPack} detector (score ${veto.score.toFixed(2)}): ${veto.signals.slice(0, 2).map((s) => s.detail).join('; ')}`,
+          `risk-detector:${veto.detectorPack}`,
+          RiskLevel.CRITICAL,
+          veto.safeAlternative,
+        ),
+        `risk-detector:${veto.detectorPack}`,
+      );
+    }
+    if (maxScore >= 0.7) {
+      const top = options.riskFindings.find((f) => f.score === maxScore) ?? options.riskFindings[0]!;
+      const compliance = [...new Set(options.riskFindings.flatMap((f) => f.compliance))];
+      return finish(
+        approvalDecision(
+          `Risky artifact requires review (${top.detectorPack}, score ${maxScore.toFixed(2)}): ${top.signals.slice(0, 2).map((s) => s.detail).join('; ')}`,
+          `risk-detector:${top.detectorPack}`,
+          RiskLevel.HIGH,
+          top.safeAlternative,
+        ),
+        `risk-detector:${top.detectorPack}`,
+      );
+    }
+    // maxScore < 0.7: findings recorded as evidence, aggregateRisk bumped,
+    // fall through to PII / anomaly / RBAC / threshold.
   }
 
   // 6. PII scan
