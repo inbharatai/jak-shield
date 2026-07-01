@@ -1,0 +1,27 @@
+{
+  "name": "@jak-shield/pr-review",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "JAK Shield GitHub PR risk-review CLI + Action — scans PR added lines with the code-risk pack and posts a signed review comment.",
+  "bin": {
+    "jak-shield-pr-review": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@jak-shield/shared": "workspace:*",
+    "@jak-shield/core": "workspace:*",
+    "@jak-shield/risk-detectors": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

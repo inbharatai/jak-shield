@@ -1,0 +1,55 @@
+name: JAK Shield PR Risk Review
+
+# Scans the ADDED lines of every pull request with the code-risk detector pack
+# and posts a signed, evidence-backed review comment. Set `fail_on` to block
+# merges on a BLOCK verdict. Disabled by default for repos that don't want it —
+# flip the `if:` gate to enable (e.g. remove the false check, or guard by path).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: jak-pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  risk-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Disabled by default so importing the workflow does not auto-run on every
+    # PR until a maintainer enables it. Remove the `false &&` guard (or replace
+    # with a path/label filter) to activate.
+    if: false && github.event.action == 'opened'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.4 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile=false
+
+      - name: Generate Prisma client
+        run: pnpm --filter @jak-shield/approval-gateway prisma generate
+
+      - name: Build
+        run: pnpm build
+
+      - name: JAK Shield PR risk review
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Required to sign risk cases. Add a repo secret, or for demo use a
+          # throwaway value (signatures won't be verifiable cross-run).
+          JAK_SHIELD_DECISION_HMAC: ${{ secrets.JAK_SHIELD_DECISION_HMAC }}
+        run: |
+          node packages/pr-review/dist/cli.js \
+            --repo=${{ github.repository }} \
+            --pr=${{ github.event.pull_request.number }} \
+            --fail-on=block

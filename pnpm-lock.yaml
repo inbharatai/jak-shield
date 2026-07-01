@@ -670,6 +670,22 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.19.18)
 
+  packages/pr-review:
+    dependencies:
+      '@jak-shield/core':
+        specifier: workspace:*
+        version: link:../core
+      '@jak-shield/risk-detectors':
+        specifier: workspace:*
+        version: link:../risk-detectors
+      '@jak-shield/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
   packages/prompt-shield:
     dependencies:
       '@jak-shield/shared':

@@ -33,6 +33,9 @@ export {
   type RiskReportFinding,
   type RiskReportSignal,
 } from './report/report.js';
+// Pull-request diff parser (Phase 2): per-file added-text extraction for the
+// GitHub PR risk-review CLI + Action.
+export { parsePullDiff, scannableFiles, type ParsedDiffFile } from './code-risk/diff-parser.js';
 
 // Side-effect: self-register each detector pack with the registry.
 import './url-risk/index.js';
