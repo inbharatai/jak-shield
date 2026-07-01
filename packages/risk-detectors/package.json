@@ -23,7 +23,9 @@
   "dependencies": {
     "@jak-shield/shared": "workspace:*",
     "@jak-shield/core": "workspace:*",
-    "@jak-shield/dlp": "workspace:*"
+    "@jak-shield/dlp": "workspace:*",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
     "typescript": "^5.7.3",

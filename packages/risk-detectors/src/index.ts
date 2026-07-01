@@ -9,9 +9,25 @@
  */
 export * from './shared/index.js';
 
+// Deepfake provider pluggability (Phase 2): local forensics is the default; a
+// hosted neural provider can be swapped in via `setDefaultDeepfakeProvider`.
+export {
+  registerDeepfakeProvider,
+  setDefaultDeepfakeProvider,
+  getDeepfakeProvider,
+  listDeepfakeProviders,
+  type DeepfakeProvider,
+  type DeepfakeProviderInput,
+} from './deepfake/provider.js';
+export { setKnownDeepfakeBank, LOCAL_FORENSICS_DISCLAIMER } from './deepfake/local-forensics.js';
+export { perceptualHash, hammingDistanceHex } from './deepfake/forensics.js';
+
 // Side-effect: self-register each detector pack with the registry.
 import './url-risk/index.js';
 import './code-risk/index.js';
 import './scam/index.js';
 import './tender-risk/index.js';
 import './deepfake/index.js';
+// Side-effect: register the default local-forensics deepfake provider so the
+// deepfake pack runs real on-device forensics out of the box (Phase 2).
+import './deepfake/local-forensics.js';

@@ -142,14 +142,14 @@ describe('scan() — url-risk', () => {
   });
 });
 
-describe('scan() — deepfake stub (Phase 2)', () => {
-  test('returns score 0 + honest disclaimer (no overclaim)', async () => {
+describe('scan() — deepfake not-assessed fallback (Phase 2)', () => {
+  test('returns score 0 + honest disclaimer when no decodable image bytes are present (no overclaim)', async () => {
     const c = await scan({ kind: 'image', content: '<binary-omitted>' });
     expect(c.score).toBe(0);
     expect(c.recommendedAction).toBe(DecisionAction.ALLOW);
     const f = c.findings.find((x) => x.detectorPack === 'deepfake');
-    expect(f?.disclaimer).toMatch(/NOT configured/i);
-    expect(f?.signals.some((s) => s.source === 'deepfake:not-configured')).toBe(true);
+    expect(f?.disclaimer).toMatch(/NOT assessed/i);
+    expect(f?.signals.some((s) => s.source === 'deepfake:not-assessed')).toBe(true);
   });
 });
 
