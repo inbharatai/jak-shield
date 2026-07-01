@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { api } from '@/lib/api';
 
 interface ApprovalRecord {
   id: string;
@@ -16,13 +17,21 @@ interface ApprovalRecord {
 export default function ApprovalsPage() {
   const [items, setItems] = useState<ApprovalRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('PENDING');
 
   async function load() {
     setLoading(true);
-    const res = await fetch(`/api/approvals?status=${statusFilter}`);
-    setItems(await res.json());
-    setLoading(false);
+    setError(null);
+    try {
+      const rows = await api.get<ApprovalRecord[]>(`/api/approvals?status=${statusFilter}`);
+      setItems(rows);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -33,12 +42,14 @@ export default function ApprovalsPage() {
   }, [statusFilter]);
 
   async function decide(id: string, status: 'APPROVED' | 'REJECTED') {
-    await fetch(`/api/approvals/${id}/decide`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status, decidedBy: 'dashboard-user' }),
-    });
-    load();
+    try {
+      await api.post(`/api/approvals/${id}/decide`, { status, decidedBy: 'dashboard-user' });
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      load();
+    }
   }
 
   return (
@@ -55,6 +66,7 @@ export default function ApprovalsPage() {
           </button>
         ))}
       </div>
+      {error && <div className="empty" style={{ color: '#b91c1c' }}>{error}</div>}
       {loading && <div className="empty">Loading…</div>}
       {!loading && items.length === 0 && <div className="empty">No {statusFilter.toLowerCase()} approvals.</div>}
       {items.map((item) => (

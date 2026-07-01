@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { api } from '@/lib/api';
 
 interface AuditEntry {
   id: string;
@@ -13,6 +14,7 @@ interface AuditEntry {
 
 export default function AuditPage() {
   const [items, setItems] = useState<AuditEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [actionFilter, setActionFilter] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
 
@@ -20,7 +22,10 @@ export default function AuditPage() {
     const qs = new URLSearchParams();
     if (actionFilter) qs.set('action', actionFilter);
     if (severityFilter) qs.set('severity', severityFilter);
-    fetch(`/api/audit?${qs}`).then((r) => r.json()).then(setItems);
+    api
+      .get<AuditEntry[]>(`/api/audit?${qs}`)
+      .then(setItems)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [actionFilter, severityFilter]);
 
   return (
@@ -41,7 +46,8 @@ export default function AuditPage() {
           <option>CRITICAL</option>
         </select>
       </div>
-      {items.length === 0 ? (
+      {error && <div className="empty" style={{ color: '#b91c1c' }}>{error}</div>}
+      {!error && items.length === 0 ? (
         <div className="empty">No matching audit entries.</div>
       ) : (
         <table>

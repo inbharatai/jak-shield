@@ -83,6 +83,44 @@ export async function resolveAuth(req: FastifyRequest, reply: FastifyReply): Pro
   reply.code(401).send({ error: 'unauthorized' });
 }
 
+/**
+ * Optional auth: resolve `req.auth` when a valid session/api-key is presented,
+ * otherwise leave it unset and never 401. Used by read-only audit/approvals/risk
+ * routes so a signed-in dashboard user is scoped to their own tenant while
+ * unauthenticated callers (CLI, tests, MCP server, `SHIELD_AUTH_OPTIONAL` local
+ * mode) keep the existing query/env/default-tenant fallback — no behavior change.
+ */
+export async function optionalAuth(req: FastifyRequest): Promise<void> {
+  const { sessionToken, apiKey } = extractToken(req);
+  if (sessionToken) {
+    const claims = verifySession(sessionToken);
+    if (claims) {
+      req.auth = {
+        kind: 'session',
+        userId: claims.sub,
+        email: claims.email,
+        tenantId: claims.tenantId,
+        role: claims.role,
+      };
+      return;
+    }
+  }
+  if (apiKey) {
+    const v = await validateApiKey(apiKey);
+    if (v.valid && v.tenantId) {
+      req.auth = {
+        kind: 'apiKey',
+        tenantId: v.tenantId,
+        role: UserRole.OPERATOR,
+        scopes: v.scopes,
+        apiKeyId: v.apiKeyId,
+      };
+    }
+  }
+  // No/invalid token → leave req.auth unset; the route falls back to its own
+  // query/env default. Never reject.
+}
+
 export function requireScope(scope: ApiKeyScope) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     if (!req.auth) return reply.code(401).send({ error: 'unauthorized' });

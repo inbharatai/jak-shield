@@ -8,8 +8,10 @@
  * MCP / desktop case; this sink covers hosted SaaS. The active sink is chosen
  * at boot by `getDurableSettingsStore()` and injected via `setSettingsStore()`.
  *
- * Per-tenant scoping uses `JAK_SHIELD_TENANT_ID ?? 'default'`; full multi-tenant
- * routing through the request context is Phase 3.
+ * Per-tenant scoping: every method accepts an optional `tenantId` (threaded
+ * through from the request's auth context by the HTTP API control endpoints).
+ * When omitted it falls back to `JAK_SHIELD_TENANT_ID ?? 'default'` — the
+ * single-tenant / CLI / MCP-stdio path.
  */
 import { PrismaClient } from '@prisma/client';
 import type { SettingsStore, RiskCaseReview, Watchlists, PolicyMode } from '@jak-shield/risk-detectors';
@@ -24,27 +26,27 @@ const DEFAULT_WATCHLISTS: Watchlists = {
   suspiciousPaymentAccounts: [],
 };
 
-function tenantId(): string {
-  return process.env.JAK_SHIELD_TENANT_ID ?? 'default';
+function tenantId(tid?: string): string {
+  return tid ?? process.env.JAK_SHIELD_TENANT_ID ?? 'default';
 }
 
 export class PrismaSettingsStore implements SettingsStore {
   readonly name = 'prisma';
   private prisma: PrismaClient = getPrisma();
 
-  private async ensureTenant(): Promise<string> {
-    const tid = tenantId();
+  private async ensureTenant(tid?: string): Promise<string> {
+    const resolved = tenantId(tid);
     await this.prisma.tenant.upsert({
-      where: { id: tid },
-      create: { id: tid, name: tid },
+      where: { id: resolved },
+      create: { id: resolved, name: resolved },
       update: {},
     });
-    return tid;
+    return resolved;
   }
 
-  async loadWatchlists(): Promise<Watchlists> {
-    const tid = tenantId();
-    const rows = await this.prisma.watchlistEntry.findMany({ where: { tenantId: tid } });
+  async loadWatchlists(tid?: string): Promise<Watchlists> {
+    const resolved = tenantId(tid);
+    const rows = await this.prisma.watchlistEntry.findMany({ where: { tenantId: resolved } });
     const w: Watchlists = { ...DEFAULT_WATCHLISTS };
     for (const r of rows) {
       if (r.list === 'trustedVendors' || r.list === 'blockedDomains' || r.list === 'suspiciousPaymentAccounts') {
@@ -54,41 +56,41 @@ export class PrismaSettingsStore implements SettingsStore {
     return w;
   }
 
-  async saveWatchlists(lists: Watchlists): Promise<void> {
-    const tid = await this.ensureTenant();
+  async saveWatchlists(lists: Watchlists, tid?: string): Promise<void> {
+    const resolved = await this.ensureTenant(tid);
     const desired: Array<{ list: keyof Watchlists; value: string }> = [];
     for (const list of ['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts'] as const) {
       for (const v of lists[list]) desired.push({ list, value: v });
     }
     // Replace all rows for this tenant in a transaction.
     await this.prisma.$transaction(async (tx) => {
-      await tx.watchlistEntry.deleteMany({ where: { tenantId: tid } });
+      await tx.watchlistEntry.deleteMany({ where: { tenantId: resolved } });
       if (desired.length) {
         await tx.watchlistEntry.createMany({
-          data: desired.map((d) => ({ tenantId: tid, list: d.list, value: d.value })),
+          data: desired.map((d) => ({ tenantId: resolved, list: d.list, value: d.value })),
           skipDuplicates: true,
         });
       }
     });
   }
 
-  async loadPolicyMode(): Promise<PolicyMode> {
-    const row = await this.prisma.policyModeSetting.findUnique({ where: { tenantId: tenantId() } });
+  async loadPolicyMode(tid?: string): Promise<PolicyMode> {
+    const row = await this.prisma.policyModeSetting.findUnique({ where: { tenantId: tenantId(tid) } });
     return (row?.mode as PolicyMode) ?? 'general';
   }
 
-  async savePolicyMode(mode: PolicyMode): Promise<void> {
-    const tid = await this.ensureTenant();
+  async savePolicyMode(mode: PolicyMode, tid?: string): Promise<void> {
+    const resolved = await this.ensureTenant(tid);
     await this.prisma.policyModeSetting.upsert({
-      where: { tenantId: tid },
-      create: { tenantId: tid, mode },
+      where: { tenantId: resolved },
+      create: { tenantId: resolved, mode },
       update: { mode },
     });
   }
 
-  async loadReviews(): Promise<RiskCaseReview[]> {
+  async loadReviews(tid?: string): Promise<RiskCaseReview[]> {
     const rows = await this.prisma.riskCaseReview.findMany({
-      where: { tenantId: tenantId() },
+      where: { tenantId: tenantId(tid) },
       orderBy: { createdAt: 'desc' },
     });
     return rows.map((r) => ({
@@ -105,12 +107,12 @@ export class PrismaSettingsStore implements SettingsStore {
     }));
   }
 
-  async saveReview(review: RiskCaseReview): Promise<void> {
-    const tid = await this.ensureTenant();
+  async saveReview(review: RiskCaseReview, tid?: string): Promise<void> {
+    const resolved = await this.ensureTenant(tid);
     await this.prisma.riskCaseReview.create({
       data: {
         reviewId: review.reviewId,
-        tenantId: tid,
+        tenantId: resolved,
         caseId: review.caseId,
         artifactKind: review.artifactKind,
         decision: review.decision,
@@ -123,13 +125,13 @@ export class PrismaSettingsStore implements SettingsStore {
     });
   }
 
-  async reset(): Promise<void> {
-    const tid = tenantId();
+  async reset(tid?: string): Promise<void> {
+    const resolved = tenantId(tid);
     await this.prisma.$transaction([
-      this.prisma.watchlistEntry.deleteMany({ where: { tenantId: tid } }),
-      this.prisma.riskCaseReview.deleteMany({ where: { tenantId: tid } }),
-      this.prisma.policyModeSetting.deleteMany({ where: { tenantId: tid } }),
+      this.prisma.watchlistEntry.deleteMany({ where: { tenantId: resolved } }),
+      this.prisma.riskCaseReview.deleteMany({ where: { tenantId: resolved } }),
+      this.prisma.policyModeSetting.deleteMany({ where: { tenantId: resolved } }),
     ]);
-    log.info('Reset settings for tenant', { tenantId: tid });
+    log.info('Reset settings for tenant', { tenantId: resolved });
   }
 }

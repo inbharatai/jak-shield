@@ -1,7 +1,14 @@
+import { cookies } from 'next/headers';
+
+// Must match the API's session cookie name (apps/api/src/middleware/auth.ts).
+const SESSION_COOKIE = 'jak_shield_session';
+
 async function getBlocked() {
+  const cookieStore = await cookies();
+  const session = cookieStore.get(SESSION_COOKIE)?.value;
   const res = await fetch(
     `${process.env.NEXT_PUBLIC_SHIELD_API ?? 'http://localhost:4100'}/api/audit?action=TOOL_CALL_BLOCKED&limit=200`,
-    { cache: 'no-store' },
+    { cache: 'no-store', headers: session ? { cookie: `${SESSION_COOKIE}=${session}` } : {} },
   );
   return res.json() as Promise<{ id: string; resource?: string; details: Record<string, unknown>; timestamp: string }[]>;
 }

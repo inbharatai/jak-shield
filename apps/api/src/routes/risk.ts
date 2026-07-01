@@ -19,20 +19,18 @@
  * override); the control endpoints read/write the durable store so the
  * dashboard's mode picker + watchlist editor persist across restarts.
  */
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import {
   scan,
   resolvePolicyMode,
   POLICY_MODES,
   getRdapProvider,
   rdapEnabled,
-  getCurrentPolicyMode,
-  setCurrentPolicyMode,
-  getWatchlists,
-  addToWatchlist,
-  setWatchlists,
-  getSettingsStore,
-  flushSettings,
+  loadTenantWatchlists,
+  saveTenantWatchlists,
+  loadTenantPolicyMode,
+  saveTenantPolicyMode,
+  loadTenantReviews,
   buildRiskReport,
   riskReportToJson,
   riskReportToText,
@@ -40,8 +38,18 @@ import {
 import type { ArtifactRef, PolicyMode, RiskCase, RegistryProvider, Watchlists, RiskCaseReview } from '@jak-shield/risk-detectors';
 import { verifyRiskCaseSignature } from '@jak-shield/core';
 import { renderRiskReportPdf } from '../report-pdf.js';
+import { optionalAuth } from '../middleware/auth.js';
 
 const EMPTY_WATCHLISTS: Watchlists = { trustedVendors: [], blockedDomains: [], suspiciousPaymentAccounts: [] };
+
+const WATCHLIST_KEYS: (keyof Watchlists)[] = ['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts'];
+
+/** The request's tenant, or `undefined` for the unauthed / local / MCP-stdio
+ *  path (the per-tenant helpers then fall back to the single-tenant sync cache,
+ *  preserving existing behavior). */
+function tenantOf(req: FastifyRequest): string | undefined {
+  return req.auth?.tenantId;
+}
 
 export const riskRoutes: FastifyPluginAsync = async (app) => {
   /**
@@ -95,76 +103,88 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
     return { valid: verifyRiskCaseSignature(riskCase) };
   });
 
-  /* ------------------ control layer (durable settings) ------------------ */
+  /* ------------------ control layer (durable, per-tenant settings) ----------- */
+  /* The control endpoints resolve the caller's tenant from the auth context
+   * (optionalAuth — never 401s). With a tenant, they read/write the durable
+   * store scoped to that tenant; without one (local / unauthed / MCP stdio)
+   * they fall back to the single-tenant sync cache, preserving every existing
+   * test + the local CLI/MCP flow. scan() itself stays pure + stateless. */
 
   /** GET /api/risk/policy-mode — the active mode + resolved thresholds. */
-  app.get('/policy-mode', async () => {
-    const mode = getCurrentPolicyMode();
+  app.get('/policy-mode', { preHandler: optionalAuth }, async (req) => {
+    const mode = await loadTenantPolicyMode(tenantOf(req));
     return resolvePolicyMode(mode);
   });
 
   /** POST /api/risk/policy-mode — body: { mode }. Set + persist the active mode. */
-  app.post('/policy-mode', async (req, reply) => {
+  app.post('/policy-mode', { preHandler: optionalAuth }, async (req, reply) => {
     const body = (req.body ?? {}) as { mode?: PolicyMode };
     if (!body.mode || !POLICY_MODES.includes(body.mode)) {
       return reply.code(400).send({ error: 'mode must be one of general|procurement|regulated|strict' });
     }
-    const cfg = setCurrentPolicyMode(body.mode);
-    try { await flushSettings(); } catch { /* sink errors logged in store.ts */ }
-    return { ok: true, ...cfg };
+    await saveTenantPolicyMode(body.mode, tenantOf(req));
+    return { ok: true, ...resolvePolicyMode(body.mode) };
   });
 
-  /** GET /api/risk/watchlists — current watchlists (from the hydrated cache). */
-  app.get('/watchlists', async () => getWatchlists());
+  /** GET /api/risk/watchlists — current watchlists (per-tenant when authed). */
+  app.get('/watchlists', { preHandler: optionalAuth }, async (req) => loadTenantWatchlists(tenantOf(req)));
 
   /** POST /api/risk/watchlists — body: { list, values }. Add entries to a list. */
-  app.post('/watchlists', async (req, reply) => {
+  app.post('/watchlists', { preHandler: optionalAuth }, async (req, reply) => {
     const body = (req.body ?? {}) as { list?: keyof Watchlists; values?: string[] };
-    if (!body.list || !['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts'].includes(body.list)) {
+    if (!body.list || !WATCHLIST_KEYS.includes(body.list)) {
       return reply.code(400).send({ error: 'list must be trustedVendors|blockedDomains|suspiciousPaymentAccounts' });
     }
     if (!Array.isArray(body.values) || body.values.some((v) => typeof v !== 'string')) {
       return reply.code(400).send({ error: 'values must be a string array' });
     }
-    addToWatchlist(body.list, body.values);
-    try { await flushSettings(); } catch { /* sink errors logged in store.ts */ }
-    return { ok: true, list: body.list, current: getWatchlists()[body.list] };
+    const tenant = tenantOf(req);
+    const current = await loadTenantWatchlists(tenant);
+    const incoming = body.list === 'suspiciousPaymentAccounts' ? body.values : body.values.map((v) => v.toLowerCase());
+    const merged = [...new Set([...current[body.list], ...incoming])];
+    const next: Watchlists = { ...current, [body.list]: merged } as Watchlists;
+    await saveTenantWatchlists(next, tenant);
+    return { ok: true, list: body.list, current: merged };
   });
 
   /** PUT /api/risk/watchlists — body: { list, values }. Replace a list. */
-  app.put('/watchlists', async (req, reply) => {
+  app.put('/watchlists', { preHandler: optionalAuth }, async (req, reply) => {
     const body = (req.body ?? {}) as { list?: keyof Watchlists; values?: string[] };
-    if (!body.list || !['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts'].includes(body.list)) {
+    if (!body.list || !WATCHLIST_KEYS.includes(body.list)) {
       return reply.code(400).send({ error: 'list must be trustedVendors|blockedDomains|suspiciousPaymentAccounts' });
     }
     if (!Array.isArray(body.values) || body.values.some((v) => typeof v !== 'string')) {
       return reply.code(400).send({ error: 'values must be a string array' });
     }
-    const next: Watchlists = { ...getWatchlists(), [body.list]: body.values } as Watchlists;
-    setWatchlists(next);
-    try { await flushSettings(); } catch { /* sink errors logged in store.ts */ }
-    return { ok: true, list: body.list, current: getWatchlists()[body.list] };
+    const tenant = tenantOf(req);
+    const current = await loadTenantWatchlists(tenant);
+    const next: Watchlists = { ...current, [body.list]: body.values } as Watchlists;
+    await saveTenantWatchlists(next, tenant);
+    return { ok: true, list: body.list, current: next[body.list] };
   });
 
-  /** GET /api/risk/reviews — list persisted risk-case review records. */
-  app.get('/reviews', async () => ({ reviews: await getSettingsStore().loadReviews() }));
+  /** GET /api/risk/reviews — list persisted risk-case review records (per-tenant). */
+  app.get('/reviews', { preHandler: optionalAuth }, async (req) => ({
+    reviews: await loadTenantReviews(tenantOf(req)),
+  }));
 
   /**
    * POST /api/risk/report — body: { risk_case, format? }.
    * format = 'json' (default) | 'pdf' | 'text'. Builds a structured evidence
    * report from the signed RiskCase, attaches any persisted reviews for that
-   * case, and returns JSON / a PDF (application/pdf) / plain text.
+   * case (scoped to the caller's tenant), and returns JSON / a PDF
+   * (application/pdf) / plain text.
    */
-  app.post('/report', async (req, reply) => {
+  app.post('/report', { preHandler: optionalAuth }, async (req, reply) => {
     const body = (req.body ?? {}) as { risk_case?: RiskCase; format?: 'json' | 'pdf' | 'text' };
     if (!body.risk_case || typeof body.risk_case.caseId !== 'string') {
       return reply.code(400).send({ error: 'risk_case (a signed RiskCase) is required' });
     }
     const format = body.format ?? 'json';
-    // Attach any persisted human reviews linked to this case.
+    // Attach any persisted human reviews linked to this case (tenant-scoped).
     let reviews: RiskCaseReview[];
     try {
-      const all = await getSettingsStore().loadReviews();
+      const all = await loadTenantReviews(tenantOf(req));
       reviews = all.filter((r) => r.caseId === body.risk_case!.caseId);
     } catch {
       reviews = [];

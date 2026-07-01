@@ -18,7 +18,10 @@ export const auditSearchRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: resolveAuth }, async (req, reply) => {
     const q = req.query as SearchQuery;
     const tenantId = req.auth!.tenantId;
-    const limit = Math.min(Number(q.limit ?? 200), 1000);
+    // CSV exports get a higher ceiling than interactive JSON; still capped to
+    // protect the DB. The dashboard's CSV link requests 5000, so allow up to it.
+    const maxLimit = q.format === 'csv' ? 5000 : 1000;
+    const limit = Math.min(Number(q.limit ?? 200), maxLimit);
     const offset = Math.max(Number(q.offset ?? 0), 0);
     const where: Record<string, unknown> = { tenantId };
     if (q.action) where.action = q.action;

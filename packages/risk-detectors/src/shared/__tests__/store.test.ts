@@ -24,9 +24,18 @@ import {
   resetWatchlists,
   getCurrentPolicyMode,
   setCurrentPolicyMode,
+  loadTenantWatchlists,
+  saveTenantWatchlists,
+  loadTenantPolicyMode,
+  saveTenantPolicyMode,
+  loadTenantReviews,
+  resolveTenantId,
+  DEFAULT_TENANT,
+  type SettingsStore,
   __resetSettingsForTests,
   type RiskCaseReview,
 } from '../store.js';
+import type { Watchlists, PolicyMode } from '../types.js';
 
 function tmpPath(): string {
   return join(tmpdir(), `jak-shield-settings-${Date.now()}-${Math.round(Math.random() * 1e9)}.json`);
@@ -187,5 +196,118 @@ describe('cached settings: sync read + durable write-through', () => {
     addToWatchlist('trustedVendors', ['x']);
     resetWatchlists();
     expect(getWatchlists().trustedVendors).toEqual([]);
+  });
+});
+
+/**
+ * A fake durable sink that keys every record by tenantId — the same shape the
+ * Prisma sink provides in a hosted deployment. Used to prove the per-tenant
+ * helpers scope reads + writes by tenant and that the unauthed (no-tenant)
+ * path still falls back to the single-tenant sync cache.
+ */
+class FakeTenantStore implements SettingsStore {
+  readonly name = 'fake-tenant';
+  private wl = new Map<string, Watchlists>();
+  private pm = new Map<string, PolicyMode>();
+  private rev = new Map<string, RiskCaseReview[]>();
+  calls: string[] = [];
+
+  async loadWatchlists(tenantId?: string): Promise<Watchlists> {
+    const t = tenantId ?? 'default';
+    this.calls.push(`loadWatchlists:${t}`);
+    return this.wl.get(t) ?? { trustedVendors: [], blockedDomains: [], suspiciousPaymentAccounts: [] };
+  }
+  async saveWatchlists(lists: Watchlists, tenantId?: string): Promise<void> {
+    const t = tenantId ?? 'default';
+    this.calls.push(`saveWatchlists:${t}`);
+    this.wl.set(t, { ...lists });
+  }
+  async loadPolicyMode(tenantId?: string): Promise<PolicyMode> {
+    const t = tenantId ?? 'default';
+    this.calls.push(`loadPolicyMode:${t}`);
+    return this.pm.get(t) ?? 'general';
+  }
+  async savePolicyMode(mode: PolicyMode, tenantId?: string): Promise<void> {
+    const t = tenantId ?? 'default';
+    this.calls.push(`savePolicyMode:${t}`);
+    this.pm.set(t, mode);
+  }
+  async loadReviews(tenantId?: string): Promise<RiskCaseReview[]> {
+    const t = tenantId ?? 'default';
+    return this.rev.get(t) ?? [];
+  }
+  async saveReview(review: RiskCaseReview, tenantId?: string): Promise<void> {
+    const t = tenantId ?? 'default';
+    this.rev.set(t, [...(this.rev.get(t) ?? []), review]);
+  }
+  async reset(tenantId?: string): Promise<void> {
+    const t = tenantId ?? 'default';
+    this.wl.delete(t); this.pm.delete(t); this.rev.delete(t);
+  }
+}
+
+describe('per-tenant control layer', () => {
+  beforeEach(() => __resetSettingsForTests());
+
+  it('resolveTenantId falls back to env then DEFAULT_TENANT', () => {
+    delete process.env.JAK_SHIELD_TENANT_ID;
+    expect(resolveTenantId(undefined)).toBe(DEFAULT_TENANT);
+    expect(resolveTenantId('acme')).toBe('acme');
+    process.env.JAK_SHIELD_TENANT_ID = 'env-tenant';
+    expect(resolveTenantId(undefined)).toBe('env-tenant');
+    expect(resolveTenantId('acme')).toBe('acme'); // explicit wins over env
+    delete process.env.JAK_SHIELD_TENANT_ID;
+  });
+
+  it('threads tenantId to the durable store + isolates tenants', async () => {
+    const store = new FakeTenantStore();
+    setSettingsStore(store);
+    await saveTenantWatchlists({ trustedVendors: ['tata'], blockedDomains: ['phish.example'], suspiciousPaymentAccounts: [] }, 'acme');
+    await saveTenantWatchlists({ trustedVendors: ['reliance'], blockedDomains: [], suspiciousPaymentAccounts: [] }, 'globex');
+    expect((await loadTenantWatchlists('acme')).trustedVendors).toEqual(['tata']);
+    expect((await loadTenantWatchlists('globex')).trustedVendors).toEqual(['reliance']);
+    // Tenant isolation: globex never sees acme's blocked domain.
+    expect((await loadTenantWatchlists('globex')).blockedDomains).toEqual([]);
+    await saveTenantPolicyMode('strict', 'acme');
+    expect(await loadTenantPolicyMode('acme')).toBe('strict');
+    expect(await loadTenantPolicyMode('globex')).toBe('general');
+    // The store received the explicit tenant id on every call.
+    expect(store.calls).toContain('saveWatchlists:acme');
+    expect(store.calls).toContain('saveWatchlists:globex');
+    expect(store.calls).toContain('loadWatchlists:acme');
+  });
+
+  it('falls back to the single-tenant sync cache when no tenant is given', async () => {
+    const store = new FakeTenantStore();
+    setSettingsStore(store);
+    // Seed the sync cache (the local / MCP-stdio path).
+    setWatchlists({ trustedVendors: ['seed-co'], blockedDomains: [], suspiciousPaymentAccounts: [] });
+    setCurrentPolicyMode('regulated');
+    // No tenant → helpers read the sync cache, NOT the store.
+    expect((await loadTenantWatchlists()).trustedVendors).toEqual(['seed-co']);
+    expect(await loadTenantPolicyMode()).toBe('regulated');
+    // The store was never read on the no-tenant load path.
+    expect(store.calls.some((c) => c.startsWith('loadWatchlists'))).toBe(false);
+    expect(store.calls.some((c) => c.startsWith('loadPolicyMode'))).toBe(false);
+    // A no-tenant write updates the cache + persists to the default tenant.
+    await saveTenantWatchlists({ trustedVendors: ['cache-co'], blockedDomains: [], suspiciousPaymentAccounts: [] });
+    await flushSettings();
+    expect(store.calls).toContain('saveWatchlists:default');
+    expect(getWatchlists().trustedVendors).toEqual(['cache-co']);
+  });
+
+  it('scopes reviews by tenant', async () => {
+    const store = new FakeTenantStore();
+    setSettingsStore(store);
+    const review: RiskCaseReview = {
+      reviewId: 'rev1', caseId: 'c1', artifactKind: 'tender', decision: 'block',
+      reviewer: 'officer', signatureValid: true, caseScore: 0.9,
+      caseRecommendedAction: 'block', createdAtISO: '2026-07-01T00:00:00.000Z',
+    };
+    await store.saveReview(review, 'acme');
+    await store.saveReview({ ...review, reviewId: 'rev2' }, 'globex');
+    expect((await loadTenantReviews('acme'))).toHaveLength(1);
+    expect((await loadTenantReviews('globex'))).toHaveLength(1);
+    expect((await loadTenantReviews('unknown'))).toHaveLength(0);
   });
 });

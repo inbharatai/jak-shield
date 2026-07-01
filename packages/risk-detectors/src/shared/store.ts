@@ -20,8 +20,15 @@
  * hydrates the cache from the sink at boot; `flushSettings()` awaits the
  * pending write for callers that want crash-certainty.
  *
- * Per-tenant scoping is Phase 3 (hosted SaaS); the interface is single-tenant
- * today, matching the existing in-memory store's process-global semantics.
+ * Per-tenant scoping (Phase 3): the durable `SettingsStore` methods accept an
+ * optional `tenantId`. The Prisma sink scopes every query by it; the in-memory +
+ * JSON-file sinks are single-tenant by design (local / CLI / desktop / MCP stdio
+ * = one tenant per process) and ignore the param. The sync cache
+ * (`getWatchlists()`/`getCurrentPolicyMode()`) stays single-tenant — it backs
+ * the MCP stdio scan tools, which serve one tenant per process. The multi-tenant
+ * HTTP API uses the async `loadTenant*`/`saveTenant*` helpers below, which read
+ * the durable store directly per tenant and fall back to the sync cache only
+ * when no tenant is present (local / unauthed), preserving every existing test.
  */
 import { promises as fs } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
@@ -42,17 +49,19 @@ export interface RiskCaseReview {
   createdAtISO: string;
 }
 
-/** Pluggable durable backing for the cached settings. */
+/** Pluggable durable backing for the cached settings. The optional `tenantId`
+ *  scopes a single sink to many tenants (Prisma/hosted); single-tenant sinks
+ *  (in-memory, JSON-file) accept and ignore it. */
 export interface SettingsStore {
   readonly name: string;
-  loadWatchlists(): Promise<Watchlists>;
-  saveWatchlists(lists: Watchlists): Promise<void>;
-  loadPolicyMode(): Promise<PolicyMode>;
-  savePolicyMode(mode: PolicyMode): Promise<void>;
-  loadReviews(): Promise<RiskCaseReview[]>;
-  saveReview(review: RiskCaseReview): Promise<void>;
+  loadWatchlists(tenantId?: string): Promise<Watchlists>;
+  saveWatchlists(lists: Watchlists, tenantId?: string): Promise<void>;
+  loadPolicyMode(tenantId?: string): Promise<PolicyMode>;
+  savePolicyMode(mode: PolicyMode, tenantId?: string): Promise<void>;
+  loadReviews(tenantId?: string): Promise<RiskCaseReview[]>;
+  saveReview(review: RiskCaseReview, tenantId?: string): Promise<void>;
   /** Clear all stored settings + reviews (test/admin reset). */
-  reset(): Promise<void>;
+  reset(tenantId?: string): Promise<void>;
 }
 
 const DEFAULT_WATCHLISTS: Watchlists = {
@@ -79,25 +88,25 @@ export class InMemorySettingsStore implements SettingsStore {
   private mode: PolicyMode = 'general';
   private reviews: RiskCaseReview[] = [];
 
-  async loadWatchlists(): Promise<Watchlists> {
+  async loadWatchlists(_tenantId?: string): Promise<Watchlists> {
     return { ...this.watchlists };
   }
-  async saveWatchlists(lists: Watchlists): Promise<void> {
+  async saveWatchlists(lists: Watchlists, _tenantId?: string): Promise<void> {
     this.watchlists = normalizeWatchlists(lists);
   }
-  async loadPolicyMode(): Promise<PolicyMode> {
+  async loadPolicyMode(_tenantId?: string): Promise<PolicyMode> {
     return this.mode;
   }
-  async savePolicyMode(mode: PolicyMode): Promise<void> {
+  async savePolicyMode(mode: PolicyMode, _tenantId?: string): Promise<void> {
     this.mode = mode;
   }
-  async loadReviews(): Promise<RiskCaseReview[]> {
+  async loadReviews(_tenantId?: string): Promise<RiskCaseReview[]> {
     return [...this.reviews];
   }
-  async saveReview(review: RiskCaseReview): Promise<void> {
+  async saveReview(review: RiskCaseReview, _tenantId?: string): Promise<void> {
     this.reviews.push(review);
   }
-  async reset(): Promise<void> {
+  async reset(_tenantId?: string): Promise<void> {
     this.watchlists = { ...DEFAULT_WATCHLISTS };
     this.mode = 'general';
     this.reviews = [];
@@ -155,31 +164,31 @@ export class JsonFileSettingsStore implements SettingsStore {
     await fs.rename(tmp, this.path);
   }
 
-  async loadWatchlists(): Promise<Watchlists> {
+  async loadWatchlists(_tenantId?: string): Promise<Watchlists> {
     const s = await this.read();
     return { ...s.watchlists };
   }
-  async saveWatchlists(lists: Watchlists): Promise<void> {
+  async saveWatchlists(lists: Watchlists, _tenantId?: string): Promise<void> {
     const s = await this.read();
     await this.write({ ...s, watchlists: normalizeWatchlists(lists) });
   }
-  async loadPolicyMode(): Promise<PolicyMode> {
+  async loadPolicyMode(_tenantId?: string): Promise<PolicyMode> {
     const s = await this.read();
     return s.policyMode;
   }
-  async savePolicyMode(mode: PolicyMode): Promise<void> {
+  async savePolicyMode(mode: PolicyMode, _tenantId?: string): Promise<void> {
     const s = await this.read();
     await this.write({ ...s, policyMode: mode });
   }
-  async loadReviews(): Promise<RiskCaseReview[]> {
+  async loadReviews(_tenantId?: string): Promise<RiskCaseReview[]> {
     const s = await this.read();
     return [...s.reviews];
   }
-  async saveReview(review: RiskCaseReview): Promise<void> {
+  async saveReview(review: RiskCaseReview, _tenantId?: string): Promise<void> {
     const s = await this.read();
     await this.write({ ...s, reviews: [...s.reviews, review] });
   }
-  async reset(): Promise<void> {
+  async reset(_tenantId?: string): Promise<void> {
     await this.write(this.defaults());
   }
 }
@@ -284,6 +293,68 @@ export function getCurrentPolicyMode(): PolicyMode {
 export function setCurrentPolicyMode(mode: PolicyMode): void {
   policyModeCache = mode;
   persistPolicyMode();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Per-tenant async helpers (the HTTP API control layer uses these)           */
+/* -------------------------------------------------------------------------- */
+
+/** The tenant id used when no per-request tenant is present (local / CLI /
+ *  MCP stdio = one tenant per process). Mirrors the env convention used by the
+ *  Prisma sink + the auth middleware's fallback. */
+export const DEFAULT_TENANT = 'default';
+
+/** Resolve a request tenant id, falling back to the env/default tenant. */
+export function resolveTenantId(tenantId?: string): string {
+  return tenantId ?? process.env.JAK_SHIELD_TENANT_ID ?? DEFAULT_TENANT;
+}
+
+/**
+ * Per-tenant reads/writes for the multi-tenant HTTP API. When `tenantId` is
+ * omitted (local / unauthed / MCP stdio) these fall back to the sync cache
+ * (default tenant), preserving the existing single-tenant behavior + every
+ * existing test. When `tenantId` is present they read/write the durable store
+ * directly, scoped to that tenant — the Prisma sink filters by `tenantId`, the
+ * in-memory/JSON sinks ignore it. Writes for the default tenant also refresh
+ * the sync cache so a co-located MCP scan path stays consistent.
+ */
+export async function loadTenantWatchlists(tenantId?: string): Promise<Watchlists> {
+  if (tenantId === undefined) return getWatchlists();
+  return normalizeWatchlists(await getSettingsStore().loadWatchlists(tenantId));
+}
+
+export async function saveTenantWatchlists(lists: Watchlists, tenantId?: string): Promise<void> {
+  const normalized = normalizeWatchlists(lists);
+  if (tenantId === undefined) {
+    setWatchlists(normalized);
+    await flushSettings();
+    return;
+  }
+  await getSettingsStore().saveWatchlists(normalized, tenantId);
+  if (tenantId === resolveTenantId(undefined)) setWatchlists(normalized);
+}
+
+export async function loadTenantPolicyMode(tenantId?: string): Promise<PolicyMode> {
+  if (tenantId === undefined) return getCurrentPolicyMode();
+  return getSettingsStore().loadPolicyMode(tenantId);
+}
+
+export async function saveTenantPolicyMode(mode: PolicyMode, tenantId?: string): Promise<void> {
+  if (tenantId === undefined) {
+    setCurrentPolicyMode(mode);
+    await flushSettings();
+    return;
+  }
+  await getSettingsStore().savePolicyMode(mode, tenantId);
+  if (tenantId === resolveTenantId(undefined)) setCurrentPolicyMode(mode);
+}
+
+export async function loadTenantReviews(tenantId?: string): Promise<RiskCaseReview[]> {
+  return getSettingsStore().loadReviews(tenantId);
+}
+
+export async function saveTenantReview(review: RiskCaseReview, tenantId?: string): Promise<void> {
+  await getSettingsStore().saveReview(review, tenantId);
 }
 
 /* -------------------------------------------------------------------------- */
