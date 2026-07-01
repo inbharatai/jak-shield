@@ -14,7 +14,7 @@
 
 [![Release](https://img.shields.io/github/v/release/inbharatai/jak-shield?style=for-the-badge&logo=github&color=7C3AED)](../../releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/inbharatai/jak-shield/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-212%20passing-brightgreen?style=for-the-badge)](#-test--benchmark-results)
+[![Tests](https://img.shields.io/badge/tests-267%20passing-brightgreen?style=for-the-badge)](#-test--benchmark-results)
 [![Adversarial Bench](https://img.shields.io/badge/adversarial%20bench-56%2F56-brightgreen?style=for-the-badge)](./bench/scenarios.json)
 [![Decision Latency](https://img.shields.io/badge/p95%20latency-~2.3ms-blue?style=for-the-badge)](./bench/perf-bench.mjs)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](./LICENSE)
