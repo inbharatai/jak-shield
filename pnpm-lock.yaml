@@ -183,6 +183,9 @@ importers:
       '@jak-shield/dlp':
         specifier: workspace:*
         version: link:../dlp
+      '@jak-shield/risk-detectors':
+        specifier: workspace:*
+        version: link:../risk-detectors
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../shared

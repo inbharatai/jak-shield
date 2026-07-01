@@ -5,6 +5,8 @@ import cookie from '@fastify/cookie';
 import { createLogger } from '@jak-shield/shared';
 import { assertSigningSecretReady } from '@jak-shield/core';
 import { registerAllConnectors } from '@jak-shield/connectors-bundle';
+import { getDurableSettingsStore } from '@jak-shield/approval-gateway';
+import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
 import { httpRequestCounter } from '@jak-shield/observability';
 import { approvalsRoutes } from './routes/approvals.js';
 import { auditRoutes } from './routes/audit.js';
@@ -33,6 +35,17 @@ async function main(): Promise<void> {
   // Fail-boot if production secrets aren't configured.
   assertSigningSecretReady();
   registerAllConnectors();
+
+  // Inject the durable settings sink (Prisma when DATABASE_URL is set; else
+  // risk-detectors picks JSON-file/in-memory) and hydrate watchlists + policy
+  // mode from it so the REST control endpoints persist + restore state.
+  const durableSettings = getDurableSettingsStore();
+  if (durableSettings) setSettingsStore(durableSettings);
+  try {
+    await loadSettings();
+  } catch (err) {
+    log.error('settings hydration failed, using defaults', (err as Error).message);
+  }
 
   const app = Fastify({ logger: false });
   await app.register(helmet, { contentSecurityPolicy: false });

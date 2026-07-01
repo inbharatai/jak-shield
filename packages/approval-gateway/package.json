@@ -25,6 +25,7 @@
     "@jak-shield/shared": "workspace:*",
     "@jak-shield/core": "workspace:*",
     "@jak-shield/dlp": "workspace:*",
+    "@jak-shield/risk-detectors": "workspace:*",
     "@prisma/client": "^6.19.3"
   },
   "devDependencies": {

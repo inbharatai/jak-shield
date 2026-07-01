@@ -1,17 +1,39 @@
 /**
  * Universal risk-detector REST surface for the dashboard / external callers.
  *
- * POST /api/risk/scan        — scan an artifact, return a SIGNED RiskCase.
+ * POST /api/risk/scan         — scan an artifact, return a SIGNED RiskCase.
  * GET  /api/risk/policy-modes — list the four modes + their thresholds.
  * POST /api/risk/verify       — verify a RiskCase HMAC signature.
  *
- * Stateless by design: `scan()` is a pure function of (artifact, watchlists,
- * policyMode). Callers pass watchlists + policyMode per request so the API
- * needs no shared mutable store (the in-process store used by the MCP server
- * is a separate concern). This keeps the dashboard scanner self-consistent.
+ * Control-layer (durable — backed by the active SettingsStore, hydrated at
+ * boot, persisted on every mutation):
+ * GET  /api/risk/policy-mode  — the active mode + resolved thresholds.
+ * POST /api/risk/policy-mode  — set the active mode.
+ * GET  /api/risk/watchlists   — current watchlists.
+ * POST /api/risk/watchlists   — add entries to a list (body: { list, values }).
+ * PUT  /api/risk/watchlists   — replace a list (body: { list, values }).
+ * GET  /api/risk/reviews      — list risk-case review records.
+ *
+ * `scan()` stays a pure function of (artifact, watchlists, policyMode). The
+ * scan endpoint still accepts per-request watchlists/policyMode (stateless
+ * override); the control endpoints read/write the durable store so the
+ * dashboard's mode picker + watchlist editor persist across restarts.
  */
 import type { FastifyPluginAsync } from 'fastify';
-import { scan, resolvePolicyMode, POLICY_MODES, getRdapProvider, rdapEnabled } from '@jak-shield/risk-detectors';
+import {
+  scan,
+  resolvePolicyMode,
+  POLICY_MODES,
+  getRdapProvider,
+  rdapEnabled,
+  getCurrentPolicyMode,
+  setCurrentPolicyMode,
+  getWatchlists,
+  addToWatchlist,
+  setWatchlists,
+  getSettingsStore,
+  flushSettings,
+} from '@jak-shield/risk-detectors';
 import type { ArtifactRef, PolicyMode, RiskCase, RegistryProvider, Watchlists } from '@jak-shield/risk-detectors';
 import { verifyRiskCaseSignature } from '@jak-shield/core';
 
@@ -68,4 +90,58 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
     const riskCase = req.body as RiskCase;
     return { valid: verifyRiskCaseSignature(riskCase) };
   });
+
+  /* ------------------ control layer (durable settings) ------------------ */
+
+  /** GET /api/risk/policy-mode — the active mode + resolved thresholds. */
+  app.get('/policy-mode', async () => {
+    const mode = getCurrentPolicyMode();
+    return resolvePolicyMode(mode);
+  });
+
+  /** POST /api/risk/policy-mode — body: { mode }. Set + persist the active mode. */
+  app.post('/policy-mode', async (req, reply) => {
+    const body = (req.body ?? {}) as { mode?: PolicyMode };
+    if (!body.mode || !POLICY_MODES.includes(body.mode)) {
+      return reply.code(400).send({ error: 'mode must be one of general|procurement|regulated|strict' });
+    }
+    const cfg = setCurrentPolicyMode(body.mode);
+    try { await flushSettings(); } catch { /* sink errors logged in store.ts */ }
+    return { ok: true, ...cfg };
+  });
+
+  /** GET /api/risk/watchlists — current watchlists (from the hydrated cache). */
+  app.get('/watchlists', async () => getWatchlists());
+
+  /** POST /api/risk/watchlists — body: { list, values }. Add entries to a list. */
+  app.post('/watchlists', async (req, reply) => {
+    const body = (req.body ?? {}) as { list?: keyof Watchlists; values?: string[] };
+    if (!body.list || !['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts'].includes(body.list)) {
+      return reply.code(400).send({ error: 'list must be trustedVendors|blockedDomains|suspiciousPaymentAccounts' });
+    }
+    if (!Array.isArray(body.values) || body.values.some((v) => typeof v !== 'string')) {
+      return reply.code(400).send({ error: 'values must be a string array' });
+    }
+    addToWatchlist(body.list, body.values);
+    try { await flushSettings(); } catch { /* sink errors logged in store.ts */ }
+    return { ok: true, list: body.list, current: getWatchlists()[body.list] };
+  });
+
+  /** PUT /api/risk/watchlists — body: { list, values }. Replace a list. */
+  app.put('/watchlists', async (req, reply) => {
+    const body = (req.body ?? {}) as { list?: keyof Watchlists; values?: string[] };
+    if (!body.list || !['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts'].includes(body.list)) {
+      return reply.code(400).send({ error: 'list must be trustedVendors|blockedDomains|suspiciousPaymentAccounts' });
+    }
+    if (!Array.isArray(body.values) || body.values.some((v) => typeof v !== 'string')) {
+      return reply.code(400).send({ error: 'values must be a string array' });
+    }
+    const next: Watchlists = { ...getWatchlists(), [body.list]: body.values } as Watchlists;
+    setWatchlists(next);
+    try { await flushSettings(); } catch { /* sink errors logged in store.ts */ }
+    return { ok: true, list: body.list, current: getWatchlists()[body.list] };
+  });
+
+  /** GET /api/risk/reviews — list persisted risk-case review records. */
+  app.get('/reviews', async () => ({ reviews: await getSettingsStore().loadReviews() }));
 };

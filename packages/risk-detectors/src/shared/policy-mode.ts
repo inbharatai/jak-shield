@@ -6,8 +6,12 @@
  *   procurement — tightened for tender/RFP review (lower thresholds)
  *   regulated   — HIPAA/GDPR/DPDP-style: high sensitivity, low block threshold
  *   strict      — everything is suspect: max sensitivity, veto at 0.8
+ *
+ * The active mode is cached in `store.ts` and write-throughed to the durable
+ * sink, so `shield.set_policy_mode` persists across restarts. Reads stay sync.
  */
 import type { PolicyMode, PolicyModeConfig } from './types.js';
+import { getCurrentPolicyMode, setCurrentPolicyMode as setStorePolicyMode } from './store.js';
 
 const MODE_CONFIGS: Record<PolicyMode, PolicyModeConfig> = {
   general: { mode: 'general', approvalThreshold: 0.7, blockThreshold: 0.9, sensitivity: 1.0 },
@@ -22,14 +26,13 @@ export function resolvePolicyMode(mode: PolicyMode): PolicyModeConfig {
 
 export const POLICY_MODES: PolicyMode[] = ['general', 'procurement', 'regulated', 'strict'];
 
-/** Per-process current mode (set by `shield.set_policy_mode` / dashboard). */
-let currentMode: PolicyMode = 'general';
+export { getCurrentPolicyMode } from './store.js';
 
-export function getCurrentPolicyMode(): PolicyMode {
-  return currentMode;
-}
-
+/**
+ * Set the active policy mode. Updates the sync cache + write-throughs to the
+ * durable sink; returns the resolved thresholds (preserving the existing
+ * `shield.set_policy_mode` return contract). */
 export function setCurrentPolicyMode(mode: PolicyMode): PolicyModeConfig {
-  currentMode = mode;
+  setStorePolicyMode(mode);
   return resolvePolicyMode(mode);
 }

@@ -1,50 +1,19 @@
 /**
- * In-memory watchlist store for the control layer (`shield.create_watchlist`,
- * dashboard). Production deployments back this with the persisted store; the
- * detector packs receive the lists via `ScanOptions.watchlists` so they remain
- * pure functions of (artifact, watchlists) and trivially testable.
+ * Watchlist control-layer surface. Re-exports the cached, sync-read getters +
+ * mutators from `store.ts`, which owns the in-memory cache and write-throughs
+ * every mutation to the active durable sink (`InMemory` / `JsonFile` / `Prisma`).
+ *
+ * Detector packs receive the lists via `ScanOptions.watchlists` (read from
+ * `getWatchlists()` by the MCP tools), so they stay pure functions of
+ * (artifact, watchlists). Mutations made here persist across restarts when a
+ * durable sink is configured (`JAK_SHIELD_SETTINGS_PATH` or injected Prisma).
  */
-import type { Watchlists } from './types.js';
-
-const store: Watchlists = {
-  trustedVendors: [],
-  blockedDomains: [],
-  suspiciousPaymentAccounts: [],
-};
-
-export function getWatchlists(): Watchlists {
-  return {
-    trustedVendors: [...store.trustedVendors],
-    blockedDomains: [...store.blockedDomains],
-    suspiciousPaymentAccounts: [...store.suspiciousPaymentAccounts],
-  };
-}
-
-export function setWatchlists(lists: Watchlists): void {
-  store.trustedVendors = [...new Set(lists.trustedVendors.map((s) => s.toLowerCase()))];
-  store.blockedDomains = [...new Set(lists.blockedDomains.map((s) => s.toLowerCase()))];
-  store.suspiciousPaymentAccounts = [...new Set(lists.suspiciousPaymentAccounts)];
-}
-
-export function addToWatchlist(kind: keyof Watchlists, values: string[]): void {
-  const normalized = kind === 'suspiciousPaymentAccounts' ? values : values.map((v) => v.toLowerCase());
-  store[kind] = [...new Set([...store[kind], ...normalized])];
-}
-
-export function isTrustedVendor(name: string): boolean {
-  return store.trustedVendors.includes(name.toLowerCase());
-}
-
-export function isBlockedDomain(domain: string): boolean {
-  return store.blockedDomains.includes(domain.toLowerCase());
-}
-
-export function isSuspiciousAccount(account: string): boolean {
-  return store.suspiciousPaymentAccounts.includes(account);
-}
-
-export function resetWatchlists(): void {
-  store.trustedVendors = [];
-  store.blockedDomains = [];
-  store.suspiciousPaymentAccounts = [];
-}
+export {
+  getWatchlists,
+  setWatchlists,
+  addToWatchlist,
+  isTrustedVendor,
+  isBlockedDomain,
+  isSuspiciousAccount,
+  resetWatchlists,
+} from './store.js';

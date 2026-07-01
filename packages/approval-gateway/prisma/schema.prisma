@@ -24,6 +24,9 @@ model Tenant {
   invitations   Invitation[]
   subscription  Subscription?
   usageCounters UsageCounter[]
+  watchlistEntries     WatchlistEntry[]
+  policyModeSetting    PolicyModeSetting?
+  riskCaseReviews      RiskCaseReview[]
 }
 
 model User {
@@ -216,4 +219,51 @@ model UsageCounter {
 
   @@unique([tenantId, metric, periodStart])
   @@index([tenantId, periodStart])
+}
+
+/// Control-layer watchlist entries (trusted vendors / blocked domains /
+/// suspicious payment accounts). One row per value per list per tenant.
+/// Backs the durable SettingsStore for hosted deployments.
+model WatchlistEntry {
+  id        String   @id @default(cuid())
+  tenantId  String
+  list      String   // trustedVendors | blockedDomains | suspiciousPaymentAccounts
+  value     String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, list, value])
+  @@index([tenantId, list])
+}
+
+/// The active policy mode for a tenant (single row). Persisted so
+/// `shield.set_policy_mode` survives restarts in hosted deployments.
+model PolicyModeSetting {
+  tenantId  String   @id
+  mode      String   // general | procurement | regulated | strict
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// Human-review records opened against previously-scanned RiskCases
+/// (`shield.review_case`). Persisted for the dashboard review queue.
+model RiskCaseReview {
+  id                    String   @id @default(cuid())
+  reviewId              String   @unique
+  tenantId              String
+  caseId                String
+  artifactKind          String
+  decision              String   // approve | block | defer
+  reviewer              String
+  signatureValid        Boolean
+  caseScore             Float
+  caseRecommendedAction String
+  note                  String?
+  createdAt             DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, caseId])
 }

@@ -37,6 +37,9 @@ import {
   POLICY_MODES,
   getRdapProvider,
   rdapEnabled,
+  getSettingsStore,
+  flushSettings,
+  type RiskCaseReview,
 } from '@jak-shield/risk-detectors';
 import type { ArtifactKind, ArtifactRef, PolicyMode, RiskCase, Watchlists } from '@jak-shield/risk-detectors';
 import {
@@ -807,6 +810,8 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { mode: PolicyMode; context?: Record<string, string> };
       const cfg = setCurrentPolicyMode(i.mode);
+      // Await the durable write so a CLI exit right after this call is safe.
+      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
       try {
         await getAuditLogger().log({
           tenantId: makeContext(ctxFrom(i.context)).tenantId,
@@ -831,6 +836,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
       const i = input as { list: keyof Watchlists; values: string[]; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
       addToWatchlist(i.list, i.values);
+      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
       try {
         await getAuditLogger().log({
           tenantId: ctx.tenantId,
@@ -857,6 +863,19 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
       const ctx = makeContext(ctxFrom(i.context));
       const signatureValid = verifyRiskCaseSignature(i.risk_case);
       const reviewId = newId('rev');
+      const review: RiskCaseReview = {
+        reviewId,
+        caseId: i.risk_case.caseId,
+        artifactKind: i.risk_case.artifact?.kind ?? 'document',
+        decision: i.decision,
+        reviewer: i.reviewer,
+        signatureValid,
+        caseScore: i.risk_case.score,
+        caseRecommendedAction: String(i.risk_case.recommendedAction),
+        note: signatureValid ? 'Case signature verified.' : 'WARNING: case signature did not verify — artifact may have been tampered with.',
+        createdAtISO: new Date().toISOString(),
+      };
+      try { await getSettingsStore().saveReview(review); } catch { /* sink failures are logged in store.ts */ }
       try {
         await getAuditLogger().log({
           tenantId: ctx.tenantId,
@@ -873,7 +892,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         signature_valid: signatureValid,
         decision: i.decision,
         reviewer: i.reviewer,
-        note: signatureValid ? 'Case signature verified.' : 'WARNING: case signature did not verify — artifact may have been tampered with.',
+        note: review.note,
       };
     },
   },

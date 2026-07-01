@@ -6,6 +6,8 @@ import { listConnectorTools } from '@jak-shield/connectors-registry';
 import { registerAllConnectors } from '@jak-shield/connectors-bundle';
 import { createLogger } from '@jak-shield/shared';
 import { evaluateAndMaybeExecute, makeContext } from './evaluate.js';
+import { getDurableSettingsStore } from '@jak-shield/approval-gateway';
+import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
 
 const log = createLogger('mcp-server');
 
@@ -14,6 +16,28 @@ function ensureConnectors(): void {
   if (connectorsRegistered) return;
   registerAllConnectors();
   connectorsRegistered = true;
+}
+
+let settingsBooted = false;
+/**
+ * Inject the durable settings sink (Prisma when `DATABASE_URL` is set; else
+ * risk-detectors picks the JSON-file or in-memory sink) and hydrate the
+ * watchlist + policy-mode cache from it. Idempotent. Call once at boot before
+ * the server handles requests so `shield.set_policy_mode` / `create_watchlist`
+ * persist and prior state is restored.
+ */
+export async function bootSettings(): Promise<void> {
+  if (settingsBooted) return;
+  settingsBooted = true;
+  const durable = getDurableSettingsStore();
+  if (durable) setSettingsStore(durable);
+  try {
+    await loadSettings();
+    log.info('Settings hydrated', { sink: durable?.name ?? 'local-default' });
+  } catch (err) {
+    // A failed hydration must not stop the server — fresh defaults are used.
+    log.error('settings hydration failed, using defaults', (err as Error).message);
+  }
 }
 
 export function createShieldServer(): Server {

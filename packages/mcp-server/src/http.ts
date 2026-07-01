@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { createShieldServer } from './server.js';
+import { createShieldServer, bootSettings } from './server.js';
 import { createLogger, UserRole } from '@jak-shield/shared';
 import { hasScope, validateApiKey } from '@jak-shield/auth';
 import { setTenantContext, clearTenantContext } from './tenant-context.js';
@@ -32,6 +32,7 @@ async function getOrCreateTransport(tenantId: string): Promise<StreamableHTTPSer
 }
 
 async function main(): Promise<void> {
+  await bootSettings();
   const httpServer = createServer(async (req, res) => {
     if (req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
