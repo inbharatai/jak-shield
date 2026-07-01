@@ -39,6 +39,9 @@ import {
   rdapEnabled,
   getSettingsStore,
   flushSettings,
+  buildRiskReport,
+  riskReportToJson,
+  riskReportToText,
   type RiskCaseReview,
 } from '@jak-shield/risk-detectors';
 import type { ArtifactKind, ArtifactRef, PolicyMode, RiskCase, Watchlists } from '@jak-shield/risk-detectors';
@@ -893,6 +896,34 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         decision: i.decision,
         reviewer: i.reviewer,
         note: review.note,
+      };
+    },
+  },
+  {
+    name: 'shield.export_report',
+    description: 'Export a signed RiskCase as a structured evidence report (JSON or plain text). Carries the case header, per-pack findings with every signal (source/weight/confidence/validators/citation), cumulative score, recommended action, compliance tags, provenance, safe-alternative guidance, linked human reviews, signature validity, and the honesty disclaimer. For a printable PDF, POST the risk_case to the REST endpoint POST /api/risk/report with format=pdf.',
+    inputSchema: z.object({
+      risk_case: z.record(z.unknown()).describe('The full signed RiskCase returned by a shield.scan_* tool.'),
+      format: z.enum(['json', 'text']).default('json').describe('json (default) or plain text. PDF is available via the REST /api/risk/report endpoint.'),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { risk_case: RiskCase; format: 'json' | 'text'; context?: Record<string, string> };
+      // Attach any persisted human reviews linked to this case.
+      let reviews: RiskCaseReview[] = [];
+      try {
+        const all = await getSettingsStore().loadReviews();
+        reviews = all.filter((r) => r.caseId === i.risk_case.caseId);
+      } catch { /* no durable store — reviews optional */ }
+      const report = buildRiskReport(i.risk_case, { reviews });
+      const body = i.format === 'text' ? riskReportToText(report) : riskReportToJson(report);
+      return {
+        ok: true,
+        case_id: report.caseId,
+        signature_valid: report.signatureValid,
+        format: i.format,
+        schema_version: report.schemaVersion,
+        report: body,
       };
     },
   },

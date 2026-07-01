@@ -33,9 +33,13 @@ import {
   setWatchlists,
   getSettingsStore,
   flushSettings,
+  buildRiskReport,
+  riskReportToJson,
+  riskReportToText,
 } from '@jak-shield/risk-detectors';
-import type { ArtifactRef, PolicyMode, RiskCase, RegistryProvider, Watchlists } from '@jak-shield/risk-detectors';
+import type { ArtifactRef, PolicyMode, RiskCase, RegistryProvider, Watchlists, RiskCaseReview } from '@jak-shield/risk-detectors';
 import { verifyRiskCaseSignature } from '@jak-shield/core';
+import { renderRiskReportPdf } from '../report-pdf.js';
 
 const EMPTY_WATCHLISTS: Watchlists = { trustedVendors: [], blockedDomains: [], suspiciousPaymentAccounts: [] };
 
@@ -144,4 +148,39 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
 
   /** GET /api/risk/reviews — list persisted risk-case review records. */
   app.get('/reviews', async () => ({ reviews: await getSettingsStore().loadReviews() }));
+
+  /**
+   * POST /api/risk/report — body: { risk_case, format? }.
+   * format = 'json' (default) | 'pdf' | 'text'. Builds a structured evidence
+   * report from the signed RiskCase, attaches any persisted reviews for that
+   * case, and returns JSON / a PDF (application/pdf) / plain text.
+   */
+  app.post('/report', async (req, reply) => {
+    const body = (req.body ?? {}) as { risk_case?: RiskCase; format?: 'json' | 'pdf' | 'text' };
+    if (!body.risk_case || typeof body.risk_case.caseId !== 'string') {
+      return reply.code(400).send({ error: 'risk_case (a signed RiskCase) is required' });
+    }
+    const format = body.format ?? 'json';
+    // Attach any persisted human reviews linked to this case.
+    let reviews: RiskCaseReview[];
+    try {
+      const all = await getSettingsStore().loadReviews();
+      reviews = all.filter((r) => r.caseId === body.risk_case!.caseId);
+    } catch {
+      reviews = [];
+    }
+    const report = buildRiskReport(body.risk_case, { reviews });
+
+    if (format === 'text') {
+      return reply.type('text/plain; charset=utf-8').send(riskReportToText(report));
+    }
+    if (format === 'pdf') {
+      const pdf = await renderRiskReportPdf(report);
+      return reply
+        .type('application/pdf')
+        .header('Content-Disposition', `attachment; filename="jak-shield-${report.caseId}.pdf"`)
+        .send(pdf);
+    }
+    return reply.type('application/json; charset=utf-8').send(riskReportToJson(report));
+  });
 };

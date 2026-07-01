@@ -142,6 +142,25 @@ async function main() {
     arguments: { list: 'blockedDomains', values: ['phish.example'] },
   }));
 
+  // 14. review_case + export_report — durable review record + evidence report.
+  const riskyCase = parseCase(await client.callTool({
+    name: 'shield.scan_tender',
+    arguments: { artifact: { kind: 'tender', content: '{"department":"Ministry of Defence","contactDomain":"gmail.com","deadlineISO":"2026-06-01T12:00:00Z","emdAccountType":"private"}' } },
+  }));
+  show('review_case (block)', await client.callTool({
+    name: 'shield.review_case',
+    arguments: { risk_case: riskyCase, decision: 'block', reviewer: 'smoke-tester' },
+  }));
+  const exported = parseCase(await client.callTool({
+    name: 'shield.export_report',
+    arguments: { risk_case: riskyCase, format: 'text' },
+  }));
+  console.log(`\n----- export_report -----`);
+  console.log(`ok=${exported.ok} case_id=${exported.case_id} signature_valid=${exported.signature_valid} format=${exported.format} report_len=${(exported.report ?? '').length}`);
+  if (!(exported.ok && exported.signature_valid === true && (exported.report ?? '').includes('RISK CASE REPORT'))) {
+    throw new Error('smoke FAIL: export_report');
+  }
+
   await client.close();
   console.log('\n✓ smoke test complete');
 }

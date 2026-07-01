@@ -23,6 +23,16 @@ export { setKnownDeepfakeBank, LOCAL_FORENSICS_DISCLAIMER } from './deepfake/loc
 export { perceptualHash, hammingDistanceHex } from './deepfake/forensics.js';
 // url-risk RDAP registry provider (Phase 2): real registration-age + status signals.
 export { createRdapProvider, parseRdap, getRdapProvider, rdapEnabled } from './url-risk/rdap.js';
+// Risk-case evidence report builder (Phase 2): pure JSON/text export feeding the
+// REST /api/risk/report (JSON/PDF/text) surface + shield.export_report MCP tool.
+export {
+  buildRiskReport,
+  riskReportToJson,
+  riskReportToText,
+  type RiskReport,
+  type RiskReportFinding,
+  type RiskReportSignal,
+} from './report/report.js';
 
 // Side-effect: self-register each detector pack with the registry.
 import './url-risk/index.js';
