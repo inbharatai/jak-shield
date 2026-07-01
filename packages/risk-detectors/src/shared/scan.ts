@@ -18,6 +18,7 @@ import { selectDetectors } from './registry.js';
 import type {
   ArtifactKind,
   ArtifactRef,
+  CorporateRegistryProvider,
   DetectorPackName,
   PolicyModeConfig,
   RegistryProvider,
@@ -40,6 +41,8 @@ export interface ScanOptions {
   policyConfig?: PolicyModeConfig;
   /** Optional domain-registry provider (RDAP/WHOIS) for real registration-age signals. */
   registry?: RegistryProvider;
+  /** Optional corporate-registry provider (MCA/GST) for tender vendor-graph signals. */
+  corporateRegistry?: CorporateRegistryProvider;
 }
 
 const EMPTY_WATCHLISTS: Watchlists = {
@@ -141,7 +144,7 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
   const findings: RiskFinding[] = [];
   for (const pack of packs) {
     try {
-      const finding = await pack.run(artifact, { watchlists, tenantId: options.tenantId, registry: options.registry });
+      const finding = await pack.run(artifact, { watchlists, tenantId: options.tenantId, registry: options.registry, corporateRegistry: options.corporateRegistry });
       // Sensitivity multiplier: scale every signal's weight contribution to the
       // pack score, then re-clamp. Applied here so packs stay mode-agnostic.
       if (cfg.sensitivity !== 1) {

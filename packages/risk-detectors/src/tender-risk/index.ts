@@ -19,12 +19,12 @@ export const TENDER_RISK_DISCLAIMER = [
 export const tenderRiskPack = {
   name: 'tender-risk' as const,
   matches: (kind: ArtifactKind) => kind === 'tender' || kind === 'document',
-  async run(artifact: ArtifactRef, _ctx: ScanContext): Promise<RiskFinding> {
+  async run(artifact: ArtifactRef, ctx: ScanContext): Promise<RiskFinding> {
     const descriptor = parseTender(artifact);
     const signals = [
       ...tenderSignals(descriptor),
       ...conflictSignals(descriptor),
-      ...vendorGraphSignals(descriptor),
+      ...(await vendorGraphSignals(descriptor, ctx)),
       ...bidPatternSignals(descriptor),
     ];
     const score = combineSignals(signals);

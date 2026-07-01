@@ -19,6 +19,8 @@ export interface TenderDescriptor {
   vendorName?: string;
   evaluatorNames?: string[];
   bidderNames?: string[];
+  /** Approving / signing authority (officer). Used for officer↔bidder conflict. */
+  approvingOfficer?: string;
   pdfMetadataEditedRecently?: boolean;
   estimatedValue?: number;
   attachments?: string[];
@@ -82,6 +84,9 @@ export function parseTender(artifact: ArtifactRef): TenderDescriptor {
   const eligibilityMatch = text.match(/(?:eligibility|pre[\s-]?qualification criteria|technical requirements?)[:\s]+([^\n]{20,})/i);
   const eligibility = eligibilityMatch ? eligibilityMatch[1]!.trim() : undefined;
 
+  const officerMatch = text.match(/(?:approved by|signing authority|submitted by|tendering officer|name of officer)[:\s]+([A-Z][A-Za-z.\s]{4,50})/);
+  const approvingOfficer = officerMatch ? officerMatch[1]!.trim().replace(/\s+(on behalf|for)$/i, '') : undefined;
+
   return {
     ...base,
     deadlineISO,
@@ -90,5 +95,6 @@ export function parseTender(artifact: ArtifactRef): TenderDescriptor {
     estimatedValue,
     emdAccountType,
     eligibility,
+    approvingOfficer,
   };
 }

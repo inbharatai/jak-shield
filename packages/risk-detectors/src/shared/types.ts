@@ -146,6 +146,34 @@ export interface RegistryProvider {
   lookupDomain(domain: string): Promise<DomainRecord | null>;
 }
 
+/**
+ * A resolved corporate-registry record (MCA / GST / sanctions / corporate
+ * ownership). `available: false` means the registry was not configured or had
+ * no data — detectors record this honestly rather than inferring "no conflict".
+ */
+export interface CorporateRecord {
+  name: string;
+  available: boolean;
+  directors?: string[];
+  gstin?: string;
+  cin?: string;
+  status?: string;
+  source?: string;
+  error?: string;
+}
+
+/**
+ * Pluggable corporate-registry provider — resolves a vendor/company name to a
+ * `CorporateRecord` (directors, GSTIN/CIN, status). The built-in stub returns
+ * `available: false` because India's GST/MCA registries need authenticated API
+ * access (Phase 3). A deployment with credentials registers a real provider the
+ * same way. Injected via `ScanOptions.corporateRegistry`.
+ */
+export interface CorporateRegistryProvider {
+  name: string;
+  lookupCompany(name: string): Promise<CorporateRecord | null>;
+}
+
 /** Re-export the enums detector packs use to build decisions. */
 export { DecisionAction, RiskLevel };
 /** Re-export Evidence so packs can construct provenance evidence directly. */
