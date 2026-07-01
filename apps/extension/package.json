@@ -1,0 +1,10 @@
+{
+  "name": "@jak-shield/extension",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "JAK Shield browser extension (Manifest V3) — a client surface that scans URLs + page text via the JAK Shield API and badges/blocks navigations by signed verdict.",
+  "scripts": {
+    "pack": "node -e \"console.log('Load apps/extension as an unpacked extension in chrome://extensions (dev mode). No build step.')\""
+  }
+}

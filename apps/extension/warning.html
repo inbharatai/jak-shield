@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>JAK Shield — Navigation Blocked</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    body { max-width: 640px; margin: 48px auto; padding: 0 20px; color: #1f2933; }
+    .badge { font-size: 40px; }
+    h1 { color: #c0392b; }
+    .url { font-family: monospace; background: #f4f6f8; padding: 8px 10px; border-radius: 4px; word-break: break-all; }
+    button { margin-top: 18px; padding: 10px 16px; font-size: 14px; border-radius: 4px; cursor: pointer; }
+    #proceed { background: #c0392b; color: #fff; border: 1px solid #c0392b; }
+    #back { background: #fff; border: 1px solid #cbd2d9; margin-left: 8px; }
+    .muted { color: #7b8794; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="badge">🛑</div>
+  <h1>JAK Shield blocked this navigation</h1>
+  <p>The JAK Shield universal risk detector returned a <strong>BLOCK</strong> verdict for:</p>
+  <p class="url" id="url"></p>
+  <p id="signals" class="muted"></p>
+  <p class="muted">This is a detector signal, not a definitive verdict. Review the signals below before proceeding.</p>
+  <div>
+    <button id="proceed">Proceed anyway</button>
+    <button id="back">Go back</button>
+  </div>
+
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const url = params.get('url') ?? '';
+    document.getElementById('url').textContent = url;
+    const sig = await chrome.storage.session.get(`verdict:${url}`);
+    const rc = sig[`verdict:${url}`]?.riskCase;
+    if (rc) {
+      const list = [];
+      for (const f of rc.findings ?? []) for (const s of f.signals ?? []) list.push(`${s.source}: ${s.detail}`);
+      document.getElementById('signals').textContent = list.slice(0, 6).join('\n');
+    }
+    document.getElementById('proceed').addEventListener('click', () => {
+      // User-overrode the block: navigate to the URL and clear the cached block.
+      chrome.storage.session.remove(`verdict:${url}`);
+      location.href = url;
+    });
+    document.getElementById('back').addEventListener('click', () => history.back());
+  </script>
+</body>
+</html>

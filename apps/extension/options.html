@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>JAK Shield Options</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    body { max-width: 520px; margin: 24px auto; padding: 0 16px; color: #1f2933; }
+    h1 { font-size: 18px; }
+    label { display: block; margin: 14px 0 4px; font-weight: 600; font-size: 13px; }
+    input, select { width: 100%; padding: 6px 8px; font-size: 13px; border: 1px solid #cbd2d9; border-radius: 4px; box-sizing: border-box; }
+    .hint { color: #7b8794; font-size: 11px; margin: 2px 0 0; }
+    button { margin-top: 16px; padding: 8px 14px; font-size: 13px; border: 1px solid #2643a6; background: #2643a6; color: #fff; border-radius: 4px; cursor: pointer; }
+    button:hover { background: #1d3585; }
+    #status { font-size: 12px; color: #27ae60; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <h1>🛡️ JAK Shield — Options</h1>
+  <p class="hint">The extension is a client of the JAK Shield API. Set the API base URL + optional API key, choose a policy mode, and decide whether to block navigations on a BLOCK verdict.</p>
+
+  <label for="apiBaseUrl">API base URL</label>
+  <input id="apiBaseUrl" type="text" placeholder="http://localhost:4100" />
+  <p class="hint">The running JAK Shield API (REST surface). Default: http://localhost:4100.</p>
+
+  <label for="apiKey">API key (optional)</label>
+  <input id="apiKey" type="password" placeholder="jks_…" />
+  <p class="hint">Sent as <code>Authorization: Bearer …</code> when the API requires auth.</p>
+
+  <label for="policyMode">Policy mode</label>
+  <select id="policyMode">
+    <option value="general">general — balanced</option>
+    <option value="procurement">procurement — tightened (tender/RFP)</option>
+    <option value="regulated">regulated — HIPAA/GDPR/DPDP-style</option>
+    <option value="strict">strict — max sensitivity</option>
+  </select>
+
+  <label><input id="blockNavigations" type="checkbox" style="width:auto" /> Block navigations on a BLOCK verdict (redirect to a review interstitial)</label>
+
+  <button id="save">Save</button>
+  <div id="status"></div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>
