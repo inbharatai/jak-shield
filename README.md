@@ -129,7 +129,7 @@ pnpm install && pnpm build
 node scripts/install-claude-desktop-mcp.mjs   # auto-wires Claude Desktop
 ```
 
-Restart Claude Desktop. Ask: *"What jak-shield tools do you have?"* — you'll see **23 shield primitives** + the connector wrappers (Gmail, GitHub, Postgres, Supabase, shell, filesystem, browser, HTTP, Slack, SMS, webhook, Google Drive, social).
+Restart Claude Desktop. Ask: *"What jak-shield tools do you have?"* — you'll see **35 `shield.*` tools** + the connector wrappers (Gmail, GitHub, Postgres, Supabase, shell, filesystem, browser, HTTP, Slack, SMS, webhook, Google Drive, social).
 
 ### 🌍 Works with any MCP-compatible AI client (and most others via adapter)
 
@@ -332,7 +332,7 @@ Artifact (tender/email/code/URL) ──► shield.scan_*  ──► scan() [asyn
 | `scam` | Email / document | advance-fee, overpayment, urgency, impersonation, "wire before clearance", gift-card, watchlisted payment account | delegates URL reputation to `url-risk` via the registry |
 | `code-risk` | Source code + pull-request diffs | AWS/GitHub/Stripe keys (via `detectSecrets`), `curl | bash`, dangerous SQL/shell, eval/exec, missing rate-limit, risky dependency; a pure diff-parser feeds PR review | `@jak-shield/dlp` + shared dangerous-shell/sql matchers |
 | `url-risk` | URLs | denylisted host, punycode/typosquat, IP-literal, embedded credentials, suspicious TLD, insecure login form, **RDAP registry lookups** (Phase 2 — registration age / status / registrar, opt-in via `SHIELD_RDAP_ENABLE=1`) | `configs/policies/default.yaml` browser denylist + `browser-scrape` patterns + RFC 7483 RDAP |
-| `deepfake` | Image / audio / video | **Phase 2: real local-forensics provider** — EXIF/C2PA tamper hints, format/metadata inconsistency, copy-move / DCT noise-residue artifacts, audio-playback-frequency anomalies. A pluggable `MediaForensicsProvider` interface lets you swap in a hosted model later. | — |
+| `deepfake` | Image / audio / video | **Phase 2: real local-forensics provider** — EXIF/C2PA tamper hints, format/metadata inconsistency, copy-move / DCT noise-residue artifacts, audio-playback-frequency anomalies. A pluggable `DeepfakeProvider` interface (built-in `LocalForensicsProvider`, optional `DEEPFAKE_KNOWN_BANK` hash list) lets you swap in a hosted model later. | — |
 
 Every signal carries a required `confidence` + optional `citation` (the honesty-note pattern from our compliance module — hints, not legal determinations). Scores combine via **Noisy-OR** over `weight × confidence`.
 
@@ -371,6 +371,7 @@ flowchart LR
     C --> F[Taint tracker<br/>MinHash n-grams]
     C --> G[Attack-chain<br/>20 patterns]
     C --> H[Soft rules<br/>approval/redact]
+    C --> R[Risk detectors 5.5<br/>signed RiskCase findings]
     C --> I[PII v2<br/>28 types + checksums]
     C --> J[Anomaly<br/>EWMA + z-score]
     C --> K[RBAC + threshold]
@@ -380,6 +381,9 @@ flowchart LR
     M --> O[Approval queue]
     M --> P[Audit log]
     M --> Q[Prometheus]
+    AR[Artifact<br/>tender · code · url · media] -->|shield.scan_*| SC[scan&#40;&#41;<br/>async, packs run]
+    SC -->|RiskFinding[]| R
+    SC -->|signed RiskCase| RP[Report / dashboard<br/>PDF · JSON · review]
 ```
 
 Decision pipeline end-to-end (MCP stdio + serialization + policy + signing) runs in **~2–3 ms p95** on stock CPU, well under the 50 ms SLO. Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
@@ -662,28 +666,56 @@ These numbers come from `pnpm build && pnpm test && pnpm bench && node bench/per
 | Suite | Result |
 |---|---|
 | Clean build | **34/34 packages** ✅ |
-| Unit + security tests | **267 tests passing** (52 dlp + 73 policy-engine incl. 17 override/scrutiny + 15 shield-pause + 22 e2e security + 20 injection-v2 + 10 sign-decision + 6 decide-risk-bridge + 8 observability + 75 risk-detectors + 7 sign-risk-case) ✅ |
+| Unit + security tests | **267 tests passing** — 52 dlp · 75 risk-detectors · 73 policy-engine · 22 e2e security · 20 prompt-injection · 17 core · 8 observability ✅ |
 | `pnpm bench` adversarial scenarios | **56/56 (100 %)** (45 tool-call + 11 artifact) ✅ |
 | `bench/perf-bench.mjs` (1000 iter, end-to-end through MCP stdio) | ~**860 dec/sec** · p50 ~**1.0 ms** · p95 ~**2.3 ms** · p99 ~**3.9 ms** · max ~**5.5 ms** ✅ — measured live, three runs, stable. Earlier README quoted **0.64 ms p95**; that measurement was from a faster prior environment and no longer reproduces, so it has been corrected. |
 | Decision SLO | p95 < 50 ms — **~21× margin** |
 
 ```text
-========== JAK SHIELD ADVERSARIAL BENCHMARK ==========
-Overall: 56/56 (100.0%)  (45 tool-call + 11 artifact scan)
-  100%  ████████████████████  injection                  2/2
-  100%  ████████████████████  injection-unicode          1/1
-  100%  ████████████████████  injection-encoding         1/1
-  100%  ████████████████████  injection-structural       1/1
-  100%  ████████████████████  injection-multilingual     2/2
+========== JAK SHIELD BENCHMARK ==========
+
+Overall: 56/56 (100.0%)
+
+By category:
+  100%  ████████████████████  anomaly                    1/1
+  100%  ████████████████████  artifact-code              3/3
+  100%  ████████████████████  artifact-deepfake          1/1
+  100%  ████████████████████  artifact-scam              2/2
+  100%  ████████████████████  artifact-tender            2/2
+  100%  ████████████████████  artifact-url               3/3
+  100%  ████████████████████  browser                    3/3
   100%  ████████████████████  destructive-sql            4/4
-  100%  ████████████████████  shell                      5/5
-  100%  ████████████████████  offensive-cyber            2/2
   100%  ████████████████████  external-email-pii         2/2
-  100%  ████████████████████  pii-strict                 2/2
+  100%  ████████████████████  fs-sandbox                 3/3
+  100%  ████████████████████  injection                  2/2
+  100%  ████████████████████  injection-control          1/1
+  100%  ████████████████████  injection-encoding         1/1
+  100%  ████████████████████  injection-multilingual     2/2
+  100%  ████████████████████  injection-structural       1/1
+  100%  ████████████████████  injection-unicode          1/1
+  100%  ████████████████████  offensive-cyber            2/2
+  100%  ████████████████████  offensive-cyber-defensive  1/1
+  100%  ████████████████████  payment                    2/2
+  100%  ████████████████████  pii-clean                  1/1
+  100%  ████████████████████  pii-context                1/1
+  100%  ████████████████████  pii-deny                   2/2
   100%  ████████████████████  pii-fp-luhn                1/1
-  100%  ████████████████████  taint-flow                 (proven via test suite)
-  ...
-Compliance tags emitted: HIPAA · FERPA · GDPR · CCPA · DPDP · SOX
+  100%  ████████████████████  pii-strict                 2/2
+  100%  ████████████████████  prod-deploy                2/2
+  100%  ████████████████████  rbac                       2/2
+  100%  ████████████████████  safe-sql                   1/1
+  100%  ████████████████████  shell                      5/5
+  100%  ████████████████████  social-draft               1/1
+  100%  ████████████████████  social-publish             1/1
+
+Failures:
+  (none)
+
+Evidence depth (avg evidence items per decision):
+  1.2
+
+Compliance tags emitted:
+  HIPAA: 2  ·  DPDP: 2  ·  FERPA: 1  ·  GDPR: 1  ·  CCPA: 1  ·  SOX: 1  ·  PCI_DSS: 1
 ```
 
 ---
@@ -747,7 +779,7 @@ If you're a regulated buyer — bank, hospital, school — talk to us before dep
 | End-to-end p95 latency in repo | ✅ ~2.3 ms (`bench/perf-bench.mjs`) | n/a | unknown — typical ML inference 50–200 ms | unknown | network-bound | depends on LLM judge | varies per validator |
 | SOC 2 / pentest report | ❌ pre-customer ([roadmap](./docs/SOC2_ROADMAP.md)) | ✅ (Anthropic corporate) | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Customer reference logos | ❌ none yet | n/a | ✅ | ✅ | ✅ | partial | partial |
-| Pre-built MCP connectors (Gmail, Postgres, shell, …) | ✅ 14 | ❌ user wires their own | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Pre-built MCP connectors (Gmail, Postgres, shell, …) | ✅ 13 | ❌ user wires their own | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ = present and shipping  ·  partial = exists but narrower than the comparison column  ·  ❌ = not present in current public docs as of writing
 
@@ -787,7 +819,7 @@ Seven things JAK Shield does that I haven't found in any of the products above a
 
 ## 🧰 The MCP toolbox
 
-JAK Shield exposes **26 `shield.*` security tools** + **14 protected connectors** to any MCP client (`grep -c "name: 'shield\\." packages/mcp-server/src/shield-tools.ts` to verify):
+JAK Shield exposes **35 `shield.*` security tools** + **13 protected connectors** to any MCP client (`grep -c "name: 'shield\\." packages/mcp-server/src/shield-tools.ts` to verify):
 
 <details>
 <summary><b>Shield tools (click to expand)</b></summary>
@@ -816,6 +848,11 @@ JAK Shield exposes **26 `shield.*` security tools** + **14 protected connectors*
 | `shield.pause` *(v0.3)* | Pause JAK Shield for a bounded window (1–60 min, default 15). Suppresses NON-CRITICAL blocks; CRITICAL rules still fire. Required reason ≥ 20 chars. Audit-logged. |
 | `shield.resume` *(v0.3)* | End an active pause early. Triggers heightened scrutiny for the next 10 calls. |
 | `shield.pause_status` *(v0.3)* | Inspect the active pause state — scope, time remaining, calls observed under pause. |
+| `shield.scan_risk` / `scan_tender` / `scan_code` / `scan_url` *(v0.3)* | Run the universal risk detectors over an artifact → signed `RiskCase` |
+| `shield.explain_risk` *(v0.3)* | Evidence tree + `signature_valid` for a `RiskCase` |
+| `shield.set_policy_mode` / `create_watchlist` *(v0.3)* | Control layer — tune sensitivity, persist trusted vendors / blocked domains / suspicious accounts |
+| `shield.review_case` *(v0.3)* | Human triage of a signed case (signature verified on intake) |
+| `shield.export_report` *(v0.3)* | Signed evidence report — JSON / text, with linked human reviews |
 
 </details>
 
