@@ -166,3 +166,93 @@ export function urlSignals(artifact: ArtifactRef, ctx: ScanContext): RiskSignal[
 
   return signals;
 }
+
+/** Extract the registrable domain (e.g. `example` from `www.example.co.uk`). */
+export function registrableDomain(host: string): string {
+  const labels = host.replace(/^www\./, '').split('.');
+  return labels.length > 1 ? labels[labels.length - 2]! : labels[0]!;
+}
+
+const SUSPICIOUS_STATUSES = ['clienthold', 'serverhold', 'redemptionperiod', 'pendingdelete', 'clienttransferprohibited'];
+
+/**
+ * Registry (RDAP/WHOIS) signals — REAL registration-age + status evidence when a
+ * `RegistryProvider` is injected via `ScanOptions.registry`. Without one, no
+ * signal is raised (deterministic for benchmarks). A failed lookup is recorded
+ * honestly as "registry unavailable" (weight 0), never as "verified clean".
+ */
+export async function registrySignals(artifact: ArtifactRef, ctx: ScanContext): Promise<RiskSignal[]> {
+  if (!ctx.registry) return [];
+  const raw = urlFromArtifact(artifact);
+  if (!raw) return [];
+  let host = '';
+  try {
+    host = new URL(raw).hostname.toLowerCase();
+  } catch {
+    return [];
+  }
+  if (!host) return [];
+
+  const rec = await ctx.registry.lookupDomain(host);
+  if (!rec) {
+    return [
+      {
+        source: 'url-signals:registry-unavailable',
+        weight: 0,
+        detail: `Domain registry lookup for "${host}" returned no record (offline/timeout) — registration age NOT verified`,
+        confidence: 1,
+        validators: ['registry-lookup-failed'],
+      },
+    ];
+  }
+
+  const out: RiskSignal[] = [];
+  if (typeof rec.yearsAgo === 'number') {
+    if (rec.yearsAgo < 0.083) {
+      // < ~1 month old — strong phishing-shape indicator.
+      out.push({
+        source: 'url-signals:recently-registered',
+        weight: 0.65,
+        detail: `Domain "${host}" registered ~${(rec.yearsAgo * 12).toFixed(1)} months ago (${rec.registeredAtISO ?? 'date unknown'})`,
+        confidence: 0.75,
+        validators: ['rdap-registration-age'],
+        citation: 'RDAP (RFC 7483)',
+        sample: `yearsAgo=${rec.yearsAgo.toFixed(3)}`,
+      });
+    } else if (rec.yearsAgo < 0.5) {
+      out.push({
+        source: 'url-signals:recently-registered',
+        weight: 0.5,
+        detail: `Domain "${host}" registered ~${(rec.yearsAgo * 12).toFixed(1)} months ago`,
+        confidence: 0.7,
+        validators: ['rdap-registration-age'],
+        citation: 'RDAP (RFC 7483)',
+        sample: `yearsAgo=${rec.yearsAgo.toFixed(3)}`,
+      });
+    }
+  }
+  const statuses = (rec.statuses ?? []).map((s) => s.toLowerCase());
+  const flagged = statuses.filter((s) => SUSPICIOUS_STATUSES.includes(s));
+  if (flagged.length) {
+    out.push({
+      source: 'url-signals:suspicious-status',
+      weight: 0.5,
+      detail: `Domain "${host}" has registry status indicating trouble: ${flagged.join(', ')}`,
+      confidence: 0.65,
+      validators: ['rdap-status'],
+      citation: 'RDAP (RFC 7483)',
+      sample: flagged.join(','),
+    });
+  }
+  // Non-risk provenance note (weight 0) so the evidence tree records what the
+  // registry actually said — useful for "why wasn't this flagged?" triage.
+  out.push({
+    source: 'url-signals:registry-record',
+    weight: 0,
+    detail: `Registry: ${rec.registrar ?? 'registrar unknown'}, registered ${rec.registeredAtISO ?? 'date unknown'}, status [${statuses.join(', ') || 'none'}]`,
+    confidence: 0.9,
+    validators: ['rdap-record'],
+    citation: 'RDAP (RFC 7483)',
+  });
+  return out;
+}

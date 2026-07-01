@@ -11,8 +11,8 @@
  * is a separate concern). This keeps the dashboard scanner self-consistent.
  */
 import type { FastifyPluginAsync } from 'fastify';
-import { scan, resolvePolicyMode, POLICY_MODES } from '@jak-shield/risk-detectors';
-import type { ArtifactRef, PolicyMode, RiskCase, Watchlists } from '@jak-shield/risk-detectors';
+import { scan, resolvePolicyMode, POLICY_MODES, getRdapProvider, rdapEnabled } from '@jak-shield/risk-detectors';
+import type { ArtifactRef, PolicyMode, RiskCase, RegistryProvider, Watchlists } from '@jak-shield/risk-detectors';
 import { verifyRiskCaseSignature } from '@jak-shield/core';
 
 const EMPTY_WATCHLISTS: Watchlists = { trustedVendors: [], blockedDomains: [], suspiciousPaymentAccounts: [] };
@@ -44,6 +44,9 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
     const riskCase = await scan(artifact, {
       policyMode: body.policyMode,
       watchlists: body.watchlists ?? EMPTY_WATCHLISTS,
+      // RDAP registry is opt-in (SHIELD_RDAP_ENABLE=1) so the REST scanner stays
+      // deterministic + latency-bounded unless a deployment enables live lookups.
+      registry: rdapEnabled() ? (getRdapProvider() as RegistryProvider) : undefined,
     });
     return riskCase;
   });

@@ -35,6 +35,8 @@ import {
   getCurrentPolicyMode,
   setCurrentPolicyMode,
   POLICY_MODES,
+  getRdapProvider,
+  rdapEnabled,
 } from '@jak-shield/risk-detectors';
 import type { ArtifactKind, ArtifactRef, PolicyMode, RiskCase, Watchlists } from '@jak-shield/risk-detectors';
 import {
@@ -705,6 +707,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         watchlists: getWatchlists(),
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
+        registry: rdapEnabled() ? getRdapProvider() : undefined,
       });
       return riskCase;
     },
@@ -721,6 +724,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         watchlists: getWatchlists(),
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
+        registry: rdapEnabled() ? getRdapProvider() : undefined,
       });
       return riskCase;
     },
@@ -737,6 +741,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         watchlists: getWatchlists(),
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
+        registry: rdapEnabled() ? getRdapProvider() : undefined,
       });
       return riskCase;
     },
@@ -753,6 +758,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         watchlists: getWatchlists(),
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
+        registry: rdapEnabled() ? getRdapProvider() : undefined,
       });
       return riskCase;
     },
@@ -768,6 +774,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         watchlists: getWatchlists(),
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
+        registry: rdapEnabled() ? getRdapProvider() : undefined,
       });
       return {
         case_id: riskCase.caseId,

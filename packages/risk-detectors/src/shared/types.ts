@@ -116,6 +116,36 @@ export interface PolicyModeConfig {
   sensitivity: number;
 }
 
+/**
+ * A resolved domain-registration record from a registry provider (RDAP/WHOIS).
+ * All fields optional — providers return what they can; `null` means the lookup
+ * itself failed (offline/timeout), which detectors record honestly rather than
+ * treating as "clean".
+ */
+export interface DomainRecord {
+  domain: string;
+  registrar?: string;
+  /** ISO date of first registration, if known. */
+  registeredAtISO?: string;
+  /** Years since registration (computed). */
+  yearsAgo?: number;
+  /** RDAP status values, e.g. `clientHold`, `serverHold`, `redemptionPeriod`. */
+  statuses?: string[];
+  country?: string;
+}
+
+/**
+ * Pluggable registry provider — resolves a domain to a `DomainRecord`. The
+ * built-in RDAP provider (`createRdapProvider`) is free + needs no auth; a
+ * hosted reputation provider can be swapped in the same way. Injected via
+ * `ScanOptions.registry` so `scan()` stays a pure function of its inputs (no
+ * hidden network) and benchmarks stay deterministic.
+ */
+export interface RegistryProvider {
+  name: string;
+  lookupDomain(domain: string): Promise<DomainRecord | null>;
+}
+
 /** Re-export the enums detector packs use to build decisions. */
 export { DecisionAction, RiskLevel };
 /** Re-export Evidence so packs can construct provenance evidence directly. */

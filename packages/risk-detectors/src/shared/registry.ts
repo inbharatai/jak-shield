@@ -5,12 +5,14 @@
  * for side effects so a single import of `@jak-shield/risk-detectors` wires all
  * packs.
  */
-import type { ArtifactKind, ArtifactRef, DetectorPackName, RiskFinding, Watchlists } from './types.js';
+import type { ArtifactKind, ArtifactRef, DetectorPackName, RiskFinding, RegistryProvider, Watchlists } from './types.js';
 
 export interface ScanContext {
   watchlists: Watchlists;
   /** Tenant id for tenant-scoped watchlist lookups (future). */
   tenantId?: string;
+  /** Optional domain-registry provider (RDAP/WHOIS) for url-risk. */
+  registry?: RegistryProvider;
 }
 
 export interface DetectorPack {

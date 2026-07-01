@@ -2,18 +2,22 @@ import { ComplianceTag } from '@jak-shield/shared';
 import { registerDetectorPack, type ScanContext } from '../shared/registry.js';
 import { actionFromScore, combineSignals } from '../shared/score.js';
 import type { ArtifactKind, ArtifactRef, RiskFinding } from '../shared/types.js';
-import { urlSignals } from './url-signals.js';
+import { registrySignals, urlSignals } from './url-signals.js';
 
 export const URL_RISK_DISCLAIMER =
-  'URL risk is heuristic + lexical. It does not query live WHOIS, registration age, or reputation ' +
-  'services in Phase 1; a clean scan is not an endorsement. Use with reputation data before high-stakes decisions.';
+  'URL risk combines lexical/heuristic signals (scheme, denylist, punycode, typosquat, IP-literal, suspicious TLD, ' +
+  'insecure login) with REAL RDAP registry signals (registration age, status) when a registry provider is configured. ' +
+  'A clean scan is not an endorsement; a failed lookup is recorded honestly, never as "verified clean".';
 
 export const urlRiskPack = {
   name: 'url-risk' as const,
   matches: (kind: ArtifactKind) => kind === 'url',
-  run(artifact: ArtifactRef, ctx: ScanContext): RiskFinding {
-    const signals = urlSignals(artifact, ctx);
+  async run(artifact: ArtifactRef, ctx: ScanContext): Promise<RiskFinding> {
+    const lexical = urlSignals(artifact, ctx);
+    const registry = await registrySignals(artifact, ctx);
+    const signals = [...lexical, ...registry];
     const score = combineSignals(signals);
+    void ComplianceTag;
     return {
       detectorPack: 'url-risk',
       artifactId: '',

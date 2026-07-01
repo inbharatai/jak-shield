@@ -21,6 +21,8 @@ export {
 } from './deepfake/provider.js';
 export { setKnownDeepfakeBank, LOCAL_FORENSICS_DISCLAIMER } from './deepfake/local-forensics.js';
 export { perceptualHash, hammingDistanceHex } from './deepfake/forensics.js';
+// url-risk RDAP registry provider (Phase 2): real registration-age + status signals.
+export { createRdapProvider, parseRdap, getRdapProvider, rdapEnabled } from './url-risk/rdap.js';
 
 // Side-effect: self-register each detector pack with the registry.
 import './url-risk/index.js';
