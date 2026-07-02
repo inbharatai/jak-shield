@@ -1,6 +1,7 @@
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
+import { publishToNetwork, toToolResult, type SocialNetwork } from './publishers.js';
 
 interface DraftRecord {
   id: string;
@@ -43,9 +44,15 @@ const publishDraft: ConnectorTool = {
     const id = String(args['id']);
     const draft = drafts.get(id);
     if (!draft) return { success: false, error: `draft not found: ${id}` };
-    // Stubbed publish: in production this would call Twitter/LinkedIn/Meta APIs.
-    drafts.delete(id);
-    return { success: true, data: `published draft ${id} to ${draft.network} (stub)` };
+    // REAL publish via the network's authenticated API (env-gated). The draft is
+    // consumed only on a confirmed success — a not-configured/failed publish
+    // leaves the draft in place so the operator can retry after wiring creds.
+    const result = await publishToNetwork({
+      network: draft.network as SocialNetwork,
+      text: draft.text,
+    });
+    if (result.ok) drafts.delete(id);
+    return toToolResult(result);
   },
 };
 
@@ -64,3 +71,8 @@ export function registerSocialConnector(): void {
   registerConnectorTool(publishDraft);
   registerConnectorTool(listDrafts);
 }
+
+// Real publisher surface (env-gated, honest not-configured). Exported so a
+// deployment or test can publish directly without going through the draft flow.
+export { publishToNetwork, toToolResult } from './publishers.js';
+export type { PublishInput, PublishResult, SocialNetwork } from './publishers.js';
