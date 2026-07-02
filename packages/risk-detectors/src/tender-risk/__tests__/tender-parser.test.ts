@@ -102,4 +102,32 @@ describe('parseTender — real document extraction', () => {
     const desc = await parseTender({ kind: 'tender', content } satisfies ArtifactRef);
     expect(desc.extractionMethod).toBe('text');
   });
+
+  it('extracts declared bidders + best-effort phone from plain text', async () => {
+    const content = [
+      'Department: Ministry of Roads',
+      'Bidder 1: ABC Constructions, ph 9876543210',
+      'Bidder 2: XYZ Builders, email owner@xyz.in',
+    ].join('\n');
+    const desc = await parseTender({ kind: 'tender', content } satisfies ArtifactRef);
+    expect(desc.extractionMethod).toBe('text');
+    const names = desc.bidders?.map((b) => b.name) ?? [];
+    expect(names).toEqual(expect.arrayContaining(['ABC Constructions', 'XYZ Builders']));
+    expect(desc.bidderNames).toEqual(expect.arrayContaining(['ABC Constructions', 'XYZ Builders']));
+    const abc = desc.bidders?.find((b) => b.name === 'ABC Constructions');
+    expect(abc?.phone).toBe('9876543210');
+    const xyz = desc.bidders?.find((b) => b.name === 'XYZ Builders');
+    expect(xyz?.email).toBe('owner@xyz.in');
+  });
+
+  it('derives bidderNames from a JSON bidders array', async () => {
+    const content = JSON.stringify({
+      department: 'Ministry of Roads',
+      bidders: [{ name: 'ABC Constructions', phone: '9876543210' }, { name: 'XYZ Builders' }],
+    });
+    const desc = await parseTender({ kind: 'tender', content } satisfies ArtifactRef);
+    expect(desc.extractionMethod).toBe('json');
+    expect(desc.bidders).toHaveLength(2);
+    expect(desc.bidderNames).toEqual(['ABC Constructions', 'XYZ Builders']);
+  });
 });

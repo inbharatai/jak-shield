@@ -36,6 +36,25 @@ export {
 // Pull-request diff parser (Phase 2): per-file added-text extraction for the
 // GitHub PR risk-review CLI + Action.
 export { parsePullDiff, scannableFiles, type ParsedDiffFile } from './code-risk/diff-parser.js';
+// Tender bid-history store (Phase 3): the per-tenant offline memory the
+// bid-pattern collusion engine learns from. Inject a durable sink (e.g. a
+// Prisma-backed store from approval-gateway) via `setBidHistoryStore`, or let
+// the env-gated JSON-file / in-memory default resolve.
+export {
+  setBidHistoryStore,
+  getBidHistoryStore,
+  resolveBidHistoryStore,
+  bidHistoryEnabled,
+  normalizeBidderName,
+  tenderFingerprint,
+  bidIdFor,
+  InMemoryBidHistoryStore,
+  JsonFileBidHistoryStore,
+  __resetBidHistoryForTests,
+  type Bidder,
+  type BidRecord,
+  type BidHistoryStore,
+} from './tender-risk/bid-history.js';
 
 // Side-effect: self-register each detector pack with the registry.
 import './url-risk/index.js';

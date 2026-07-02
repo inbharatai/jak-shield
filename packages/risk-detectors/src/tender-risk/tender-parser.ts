@@ -17,6 +17,7 @@
  * disclaimer can say exactly how the text was recovered.
  */
 import type { ArtifactRef } from '../shared/types.js';
+import type { Bidder } from './bid-history.js';
 
 export interface TenderDescriptor {
   rawText: string;
@@ -32,6 +33,10 @@ export interface TenderDescriptor {
   vendorName?: string;
   evaluatorNames?: string[];
   bidderNames?: string[];
+  /** Bidders with best-effort contact info (name + phone/email). Populated from
+   *  a JSON descriptor (reliable) or extracted from text (best-effort proximity
+   *  association). Feeds the bid-pattern collusion engine. */
+  bidders?: Bidder[];
   /** Approving / signing authority (officer). Used for officer↔bidder conflict. */
   approvingOfficer?: string;
   /** Computed from real PDF metadata (ModDate != CreationDate). */
@@ -158,6 +163,8 @@ function extractFreeText(text: string): Omit<TenderDescriptor, 'rawText' | 'extr
   const officerMatch = text.match(/(?:approved by|signing authority|submitted by|tendering officer|name of officer)[:\s]+([A-Z][A-Za-z.\s]{4,50})/);
   const approvingOfficer = officerMatch ? officerMatch[1]!.trim().replace(/\s+(on behalf|for)$/i, '') : undefined;
 
+  const bidders = extractBidders(text);
+
   return {
     deadlineISO,
     contactDomain,
@@ -166,7 +173,48 @@ function extractFreeText(text: string): Omit<TenderDescriptor, 'rawText' | 'extr
     emdAccountType,
     eligibility,
     approvingOfficer,
+    bidders,
+    bidderNames: bidders.map((b) => b.name),
   };
+}
+
+/** Extract declared bidders from tender text, with best-effort phone/email
+ *  association by proximity (the window after the bidder name, up to the next
+ *  "bidder" keyword or 200 chars). Honest: a bidder with no detectable contact
+ *  still records its name; contact-based signals only fire when a contact is
+ *  actually found. */
+function extractBidders(text: string): Bidder[] {
+  const out: Bidder[] = [];
+  const re = /\bbidder\s*(?:no\.?\s*)?(?:\d+)?\s*[:\-)]\s*([^\n,;]{3,60})/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const name = m[1]!.trim().replace(/\s+(?:ph|phone|email|mob|mobile|contact).*$/i, '').trim();
+    if (!name || name.length < 3) continue;
+    const start = m.index + m[0].length;
+    const after = text.slice(start, start + 200);
+    const nextBidder = after.search(/\bbidder\b/i);
+    const block = nextBidder >= 0 ? after.slice(0, nextBidder) : after;
+    const phone = block.match(/\b(?:\+91[-\s]?)?(\d{5}\s?\d{5}|\d{10})\b/)?.[0];
+    const email = block.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i)?.[0];
+    out.push({ name, phone, email });
+  }
+  const seen = new Set<string>();
+  return out.filter((b) => {
+    const k = b.name.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+/** Derive `bidderNames` from `bidders` when a caller supplied rich bidder
+ *  records but no legacy name list, so the conflict + vendor-graph engines
+ *  (which read `bidderNames`) keep working. */
+function withDerivedBidderNames(d: TenderDescriptor): TenderDescriptor {
+  if (d.bidders?.length && !d.bidderNames?.length) {
+    return { ...d, bidderNames: d.bidders.map((b) => b.name) };
+  }
+  return d;
 }
 
 /** Parse a tender artifact into a descriptor, extracting real text from
@@ -178,7 +226,7 @@ export async function parseTender(artifact: ArtifactRef): Promise<TenderDescript
   // 1. JSON structured descriptor (a caller / pre-extracted fields).
   const json = tryJson(content);
   if (json) {
-    return { ...base, ...json, rawText: typeof json.rawText === 'string' ? json.rawText : content, extractionMethod: 'json' };
+    return withDerivedBidderNames({ ...base, ...json, rawText: typeof json.rawText === 'string' ? json.rawText : content, extractionMethod: 'json' });
   }
 
   // 2. Binary PDF / XLSX delivered as base64.
@@ -186,8 +234,8 @@ export async function parseTender(artifact: ArtifactRef): Promise<TenderDescript
   if (buf && isPdf(buf)) {
     try {
       const { text, createdISO, modISO, edited } = await extractPdf(buf);
-      return { ...base, rawText: text || content, extractionMethod: 'pdf', ...extractFreeText(text || ''),
-        pdfCreationDateISO: createdISO, pdfModDateISO: modISO, pdfMetadataEditedRecently: edited };
+      return withDerivedBidderNames({ ...base, rawText: text || content, extractionMethod: 'pdf', ...extractFreeText(text || ''),
+        pdfCreationDateISO: createdISO, pdfModDateISO: modISO, pdfMetadataEditedRecently: edited });
     } catch {
       /* corrupt/encrypted → fall through to lexical on raw content */
     }
@@ -195,12 +243,12 @@ export async function parseTender(artifact: ArtifactRef): Promise<TenderDescript
   if (buf && isZip(buf)) {
     try {
       const text = await extractXlsx(buf);
-      return { ...base, rawText: text || content, extractionMethod: 'xlsx', ...extractFreeText(text || '') };
+      return withDerivedBidderNames({ ...base, rawText: text || content, extractionMethod: 'xlsx', ...extractFreeText(text || '') });
     } catch {
       /* bad zip → fall through */
     }
   }
 
   // 3. Plain-text / free-text extraction.
-  return { ...base, extractionMethod: 'text', ...extractFreeText(content) };
+  return withDerivedBidderNames({ ...base, extractionMethod: 'text', ...extractFreeText(content) });
 }

@@ -27,6 +27,7 @@ import type {
   RiskSignal,
   Watchlists,
 } from './types.js';
+import type { BidHistoryStore } from '../tender-risk/bid-history.js';
 import { resolvePolicyMode } from './policy-mode.js';
 
 export interface ScanOptions {
@@ -43,6 +44,9 @@ export interface ScanOptions {
   registry?: RegistryProvider;
   /** Optional corporate-registry provider (MCA/GST) for tender vendor-graph signals. */
   corporateRegistry?: CorporateRegistryProvider;
+  /** Optional bid-history store for tender cross-tender collusion analysis.
+   *  Falls back to the process singleton (env-gated) when absent. */
+  bidHistory?: BidHistoryStore;
 }
 
 const EMPTY_WATCHLISTS: Watchlists = {
@@ -144,7 +148,7 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
   const findings: RiskFinding[] = [];
   for (const pack of packs) {
     try {
-      const finding = await pack.run(artifact, { watchlists, tenantId: options.tenantId, registry: options.registry, corporateRegistry: options.corporateRegistry });
+      const finding = await pack.run(artifact, { watchlists, tenantId: options.tenantId, registry: options.registry, corporateRegistry: options.corporateRegistry, bidHistory: options.bidHistory });
       // Sensitivity multiplier: scale every signal's weight contribution to the
       // pack score, then re-clamp. Applied here so packs stay mode-agnostic.
       if (cfg.sensitivity !== 1) {

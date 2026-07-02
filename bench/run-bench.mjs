@@ -37,6 +37,9 @@ async function main() {
       // so the 56 scenarios stay deterministic + latency-bounded.
       SHIELD_RDAP_ENABLE: '0',
       SHIELD_OSV_ENABLE: '0',
+      // Bid-history is a real accumulating store in production; the bench keeps
+      // it stateless so the 56 scenarios stay deterministic + order-independent.
+      SHIELD_BID_HISTORY_ENABLE: '0',
       LOG_LEVEL: 'error',
     },
   });

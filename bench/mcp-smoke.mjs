@@ -31,6 +31,7 @@ async function main() {
       // Keep the smoke deterministic + offline (RDAP is live + on by default in prod).
       SHIELD_RDAP_ENABLE: '0',
       SHIELD_OSV_ENABLE: '0',
+      SHIELD_BID_HISTORY_ENABLE: '0',
     },
   });
   const client = new Client({ name: 'jak-shield-smoke', version: '0.1.0' }, { capabilities: {} });

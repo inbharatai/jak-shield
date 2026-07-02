@@ -6,6 +6,7 @@
  * packs.
  */
 import type { ArtifactKind, ArtifactRef, CorporateRegistryProvider, DetectorPackName, RiskFinding, RegistryProvider, Watchlists } from './types.js';
+import type { BidHistoryStore } from '../tender-risk/bid-history.js';
 
 export interface ScanContext {
   watchlists: Watchlists;
@@ -15,6 +16,10 @@ export interface ScanContext {
   registry?: RegistryProvider;
   /** Optional corporate-registry provider (MCA/GST) for tender-risk vendor-graph. */
   corporateRegistry?: CorporateRegistryProvider;
+  /** Optional bid-history store for tender-risk cross-tender collusion analysis.
+   *  When absent, the process singleton (env-gated JSON-file / in-memory) is
+   *  used; tests inject an in-memory store for isolation. */
+  bidHistory?: BidHistoryStore;
 }
 
 export interface DetectorPack {
