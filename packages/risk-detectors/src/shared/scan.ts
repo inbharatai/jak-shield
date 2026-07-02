@@ -25,10 +25,13 @@ import type {
   RiskCase,
   RiskFinding,
   RiskSignal,
+  Sector,
+  SectorPreset,
   Watchlists,
 } from './types.js';
 import type { BidHistoryStore } from '../tender-risk/bid-history.js';
 import { resolvePolicyMode } from './policy-mode.js';
+import { resolveSectorPreset, getCurrentSector } from './sector.js';
 
 export interface ScanOptions {
   /** Restrict to specific packs; default = infer from artifact.kind. */
@@ -38,6 +41,11 @@ export interface ScanOptions {
   watchlists?: Watchlists;
   /** Policy mode tunes sensitivity + thresholds. Default `general`. */
   policyMode?: PolicyModeConfig['mode'];
+  /** Sector preset overrides policy mode when set (a sector selects a base mode
+   *  + tightens thresholds + stamps the case with the sector's compliance tags).
+   *  When absent, the process-wide cached sector is used (set via
+   *  `shield.set_sector`); failing that, the policy mode is used. */
+  sector?: Sector;
   /** Override the resolved policy config (advanced). */
   policyConfig?: PolicyModeConfig;
   /** Optional domain-registry provider (RDAP/WHOIS) for real registration-age signals. */
@@ -140,7 +148,18 @@ function aggregate(findings: RiskFinding[], cfg: PolicyModeConfig): {
 }
 
 export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Promise<RiskCase> {
-  const cfg = options.policyConfig ?? resolvePolicyMode(options.policyMode ?? 'general');
+  // Sector resolution: an explicit `options.sector` wins; else the process-wide
+  // cached sector (set via `shield.set_sector`) applies when it is not
+  // `general`; else fall back to the policy mode. A sector preset IS a
+  // `PolicyModeConfig` (it extends one), so it drives aggregation directly. An
+  // advanced `policyConfig` override still wins over everything.
+  const cachedSector = getCurrentSector();
+  const sector: Sector | undefined =
+    options.sector ?? (cachedSector !== 'general' ? cachedSector : undefined);
+  const sectorPreset = sector ? resolveSectorPreset(sector) : null;
+  const cfg: PolicyModeConfig =
+    options.policyConfig ??
+    (sectorPreset ?? resolvePolicyMode(options.policyMode ?? 'general'));
   const watchlists = options.watchlists ?? EMPTY_WATCHLISTS;
   const artifactId = artifactIdFor(artifact);
 
@@ -164,6 +183,11 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
   }
 
   const { score, recommendedAction, compliance, safeAlternative } = aggregate(findings, cfg);
+  // Stamp the case with the sector's applicable compliance tags (the regulatory
+  // frame for this tenant), unioned with the content-derived tags from findings.
+  const caseCompliance = sectorPreset && sectorPreset.compliance.length
+    ? [...new Set([...compliance, ...sectorPreset.compliance])]
+    : compliance;
   const evidence: Evidence[] = findings.flatMap((f) => f.signals.map(signalToEvidence));
   const provenance: DecisionProvenance = {
     evidence,
@@ -180,7 +204,7 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
     recommendedAction,
     risk: scoreToRiskLevel(score),
     safeAlternative,
-    compliance,
+    compliance: caseCompliance,
     provenance,
     caseId,
   };

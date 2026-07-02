@@ -31,6 +31,20 @@ export {
   getCorporateRegistryProvider,
   corporateRegistryEnabled,
 } from './tender-risk/open-corporates.js';
+// Sector presets (Phase 3): a higher-level deployment context (government /
+// healthcare / education / finance) that selects a base policy mode, tightens
+// thresholds + sensitivity, and stamps cases with the sector's compliance tags.
+export {
+  resolveSectorPreset,
+  setCurrentSector,
+  getCurrentSector,
+  effectiveSector,
+  SECTORS,
+  loadTenantSectorOpt,
+  saveTenantSectorOpt,
+  type Sector,
+  type SectorPreset,
+} from './shared/sector.js';
 // Risk-case evidence report builder (Phase 2): pure JSON/text export feeding the
 // REST /api/risk/report (JSON/PDF/text) surface + shield.export_report MCP tool.
 export {

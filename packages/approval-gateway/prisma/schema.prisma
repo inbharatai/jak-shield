@@ -26,6 +26,7 @@ model Tenant {
   usageCounters UsageCounter[]
   watchlistEntries     WatchlistEntry[]
   policyModeSetting    PolicyModeSetting?
+  sectorSetting        SectorSetting?
   riskCaseReviews      RiskCaseReview[]
 }
 
@@ -242,6 +243,16 @@ model WatchlistEntry {
 model PolicyModeSetting {
   tenantId  String   @id
   mode      String   // general | procurement | regulated | strict
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// Phase 3 sector preset per tenant (general | government | healthcare |
+/// education | finance). Backs the durable SettingsStore.loadSector/saveSector.
+model SectorSetting {
+  tenantId  String   @id
+  sector    String   // general | government | healthcare | education | finance
   updatedAt DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)

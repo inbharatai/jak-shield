@@ -39,12 +39,17 @@ import {
   rdapEnabled,
   getCorporateRegistryProvider,
   corporateRegistryEnabled,
+  setCurrentSector,
+  getCurrentSector,
+  resolveSectorPreset,
+  SECTORS,
   getSettingsStore,
   flushSettings,
   buildRiskReport,
   riskReportToJson,
   riskReportToText,
   type RiskCaseReview,
+  type Sector,
 } from '@jak-shield/risk-detectors';
 import type { ArtifactKind, ArtifactRef, PolicyMode, RiskCase, Watchlists } from '@jak-shield/risk-detectors';
 import {
@@ -832,6 +837,45 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         });
       } catch { /* audit failures shouldn't block the response */ }
       return { ok: true, available_modes: POLICY_MODES, ...cfg };
+    },
+  },
+  {
+    name: 'shield.set_sector',
+    description: 'Set the active sector preset for this tenant. A sector selects a base policy mode, tightens thresholds + sensitivity for the regulatory frame, and stamps every scan case with the sector\'s applicable compliance tags. Sectors: general (none), government (procurement/DPDP/GDPR), healthcare (HIPAA/GDPR/DPDP), education (FERPA/DPDP), finance (SOX/PCI-DSS/GDPR). Returns the resolved preset.',
+    inputSchema: z.object({
+      sector: z.enum(['general', 'government', 'healthcare', 'education', 'finance']),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { sector: Sector; context?: Record<string, string> };
+      const preset = setCurrentSector(i.sector);
+      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      try {
+        await getAuditLogger().log({
+          tenantId: makeContext(ctxFrom(i.context)).tenantId,
+          action: AuditAction.POLICY_DECISION,
+          severity: AuditSeverity.INFO,
+          resource: `sector:${i.sector}`,
+          details: {
+            baseMode: preset.mode,
+            approvalThreshold: preset.approvalThreshold,
+            blockThreshold: preset.blockThreshold,
+            sensitivity: preset.sensitivity,
+            compliance: preset.compliance,
+          },
+        });
+      } catch { /* audit failures shouldn't block the response */ }
+      return { ok: true, available_sectors: SECTORS, ...preset };
+    },
+  },
+  {
+    name: 'shield.get_sector',
+    description: 'Get the active sector preset + the resolved thresholds + compliance tags for this tenant.',
+    inputSchema: z.object({ context: ContextSchema }),
+    async handler(input) {
+      const i = input as { context?: Record<string, string> };
+      void makeContext(ctxFrom(i.context));
+      return { ok: true, ...resolveSectorPreset(getCurrentSector()), available_sectors: SECTORS };
     },
   },
   {

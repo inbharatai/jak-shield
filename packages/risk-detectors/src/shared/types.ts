@@ -117,6 +117,24 @@ export interface PolicyModeConfig {
 }
 
 /**
+ * Sector preset (Phase 3). A sector is a higher-level deployment context
+ * (government / healthcare / education / finance) that selects a base policy
+ * mode, tightens thresholds + sensitivity for that regulatory frame, and stamps
+ * every case in the tenant with the applicable compliance tags. `general` is the
+ * no-sector default (no extra compliance, balanced thresholds).
+ */
+export type Sector = 'general' | 'government' | 'healthcare' | 'education' | 'finance';
+
+export interface SectorPreset extends PolicyModeConfig {
+  sector: Sector;
+  /** Compliance tags stamped on every case in this sector (the applicable
+   *  regulatory frame — e.g. HIPAA for healthcare). `general` stamps none. */
+  compliance: ComplianceTag[];
+  /** Human-readable note for the control-center UI. */
+  description: string;
+}
+
+/**
  * A resolved domain-registration record from a registry provider (RDAP/WHOIS).
  * All fields optional — providers return what they can; `null` means the lookup
  * itself failed (offline/timeout), which detectors record honestly rather than

@@ -32,7 +32,7 @@
  */
 import { promises as fs } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
-import type { PolicyMode, Watchlists } from './types.js';
+import type { PolicyMode, Sector, Watchlists } from './types.js';
 
 /** A human-review record opened against a previously-scanned RiskCase. */
 export interface RiskCaseReview {
@@ -58,6 +58,8 @@ export interface SettingsStore {
   saveWatchlists(lists: Watchlists, tenantId?: string): Promise<void>;
   loadPolicyMode(tenantId?: string): Promise<PolicyMode>;
   savePolicyMode(mode: PolicyMode, tenantId?: string): Promise<void>;
+  loadSector(tenantId?: string): Promise<Sector>;
+  saveSector(sector: Sector, tenantId?: string): Promise<void>;
   loadReviews(tenantId?: string): Promise<RiskCaseReview[]>;
   saveReview(review: RiskCaseReview, tenantId?: string): Promise<void>;
   /** Clear all stored settings + reviews (test/admin reset). */
@@ -86,6 +88,7 @@ export class InMemorySettingsStore implements SettingsStore {
   readonly name = 'in-memory';
   private watchlists: Watchlists = { ...DEFAULT_WATCHLISTS };
   private mode: PolicyMode = 'general';
+  private sector: Sector = 'general';
   private reviews: RiskCaseReview[] = [];
 
   async loadWatchlists(_tenantId?: string): Promise<Watchlists> {
@@ -100,6 +103,12 @@ export class InMemorySettingsStore implements SettingsStore {
   async savePolicyMode(mode: PolicyMode, _tenantId?: string): Promise<void> {
     this.mode = mode;
   }
+  async loadSector(_tenantId?: string): Promise<Sector> {
+    return this.sector;
+  }
+  async saveSector(sector: Sector, _tenantId?: string): Promise<void> {
+    this.sector = sector;
+  }
   async loadReviews(_tenantId?: string): Promise<RiskCaseReview[]> {
     return [...this.reviews];
   }
@@ -109,6 +118,7 @@ export class InMemorySettingsStore implements SettingsStore {
   async reset(_tenantId?: string): Promise<void> {
     this.watchlists = { ...DEFAULT_WATCHLISTS };
     this.mode = 'general';
+    this.sector = 'general';
     this.reviews = [];
   }
 }
@@ -120,6 +130,7 @@ export class InMemorySettingsStore implements SettingsStore {
 interface JsonFileShape {
   watchlists: Watchlists;
   policyMode: PolicyMode;
+  sector: Sector;
   reviews: RiskCaseReview[];
 }
 
@@ -133,7 +144,7 @@ export class JsonFileSettingsStore implements SettingsStore {
   }
 
   private defaults(): JsonFileShape {
-    return { watchlists: { ...DEFAULT_WATCHLISTS }, policyMode: 'general', reviews: [] };
+    return { watchlists: { ...DEFAULT_WATCHLISTS }, policyMode: 'general', sector: 'general', reviews: [] };
   }
 
   private async read(): Promise<JsonFileShape> {
@@ -144,6 +155,7 @@ export class JsonFileSettingsStore implements SettingsStore {
       this.cache = {
         watchlists: normalizeWatchlists(parsed.watchlists ?? DEFAULT_WATCHLISTS),
         policyMode: parsed.policyMode ?? 'general',
+        sector: (parsed.sector as Sector) ?? 'general',
         reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
       };
       return this.cache;
@@ -179,6 +191,14 @@ export class JsonFileSettingsStore implements SettingsStore {
   async savePolicyMode(mode: PolicyMode, _tenantId?: string): Promise<void> {
     const s = await this.read();
     await this.write({ ...s, policyMode: mode });
+  }
+  async loadSector(_tenantId?: string): Promise<Sector> {
+    const s = await this.read();
+    return s.sector;
+  }
+  async saveSector(sector: Sector, _tenantId?: string): Promise<void> {
+    const s = await this.read();
+    await this.write({ ...s, sector });
   }
   async loadReviews(_tenantId?: string): Promise<RiskCaseReview[]> {
     const s = await this.read();
@@ -225,6 +245,7 @@ export function setSettingsStore(store: SettingsStore): void {
 
 let watchlistsCache: Watchlists = { ...DEFAULT_WATCHLISTS };
 let policyModeCache: PolicyMode = 'general';
+let sectorCache: Sector = 'general';
 
 function persistWatchlists(): void {
   const store = getSettingsStore();
@@ -246,6 +267,16 @@ function persistPolicyMode(): void {
     .catch((err) => {
       // eslint-disable-next-line no-console
       console.error('[jak-shield] policy-mode persist failed:', err);
+    });
+}
+function persistSector(): void {
+  const store = getSettingsStore();
+  const sector = sectorCache;
+  pendingWrite = pendingWrite
+    .then(() => store.saveSector(sector))
+    .catch((err) => {
+      // eslint-disable-next-line no-console
+      console.error('[jak-shield] sector persist failed:', err);
     });
 }
 
@@ -293,6 +324,17 @@ export function getCurrentPolicyMode(): PolicyMode {
 export function setCurrentPolicyMode(mode: PolicyMode): void {
   policyModeCache = mode;
   persistPolicyMode();
+}
+
+/** Current sector (sync). Source of truth for `scan()` sector resolution. */
+export function getCurrentSector(): Sector {
+  return sectorCache;
+}
+
+/** Replace the active sector (sync cache update + fire-and-forget durable write). */
+export function setCurrentSector(sector: Sector): void {
+  sectorCache = sector;
+  persistSector();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -349,6 +391,21 @@ export async function saveTenantPolicyMode(mode: PolicyMode, tenantId?: string):
   if (tenantId === resolveTenantId(undefined)) setCurrentPolicyMode(mode);
 }
 
+export async function loadTenantSector(tenantId?: string): Promise<Sector> {
+  if (tenantId === undefined) return getCurrentSector();
+  return getSettingsStore().loadSector(tenantId);
+}
+
+export async function saveTenantSector(sector: Sector, tenantId?: string): Promise<void> {
+  if (tenantId === undefined) {
+    setCurrentSector(sector);
+    await flushSettings();
+    return;
+  }
+  await getSettingsStore().saveSector(sector, tenantId);
+  if (tenantId === resolveTenantId(undefined)) setCurrentSector(sector);
+}
+
 export async function loadTenantReviews(tenantId?: string): Promise<RiskCaseReview[]> {
   return getSettingsStore().loadReviews(tenantId);
 }
@@ -365,9 +422,10 @@ export async function saveTenantReview(review: RiskCaseReview, tenantId?: string
  *  server / API startup). Safe to call repeatedly. */
 export async function loadSettings(): Promise<void> {
   const store = getSettingsStore();
-  const [w, m] = await Promise.all([store.loadWatchlists(), store.loadPolicyMode()]);
+  const [w, m, s] = await Promise.all([store.loadWatchlists(), store.loadPolicyMode(), store.loadSector()]);
   watchlistsCache = normalizeWatchlists(w);
   policyModeCache = m;
+  sectorCache = s;
 }
 
 /** Await the most recent durable write. Callers that need crash-certainty
@@ -380,6 +438,7 @@ export async function flushSettings(): Promise<void> {
 export async function resetSettings(): Promise<void> {
   watchlistsCache = { ...DEFAULT_WATCHLISTS };
   policyModeCache = 'general';
+  sectorCache = 'general';
   await getSettingsStore().reset();
 }
 
@@ -390,5 +449,6 @@ export function __resetSettingsForTests(): void {
   active = null;
   watchlistsCache = { ...DEFAULT_WATCHLISTS };
   policyModeCache = 'general';
+  sectorCache = 'general';
   pendingWrite = Promise.resolve();
 }
