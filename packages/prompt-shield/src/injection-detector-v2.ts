@@ -21,9 +21,13 @@
 import { detectInjection as detectV1 } from './injection-detector.js';
 import type { InjectionDetectionResult } from './injection-detector.js';
 import { scanExtended } from './patterns-extended.js';
+import type { PromptInjectionBooster, PromptInjectionBoosterResult } from './injection-provider.js';
 
 export interface InjectionEvidence {
-  stage: 'standard' | 'structural' | 'unicode' | 'encoding' | 'spaced' | 'multilingual';
+  // `ml-booster` is added by an optional pluggable ML booster (e.g. ProtectAI
+  // DeBERTa) via `detectInjectionV2WithBooster`; the 6 deterministic stages
+  // above remain the always-on floor.
+  stage: 'standard' | 'structural' | 'unicode' | 'encoding' | 'spaced' | 'multilingual' | 'ml-booster';
   pattern: string;
   risk: 'LOW' | 'HIGH';
   /** Where in the input it was found (line:col or path). */
@@ -258,5 +262,67 @@ export function detectInjectionCompat(text: string): InjectionDetectionResult {
     patterns: r.evidence.map((e) => e.pattern),
     risk: r.risk,
     confidence: r.confidence,
+  };
+}
+
+/**
+ * Options for the ML-boosted injection scan.
+ *
+ * `provider` is an optional `PromptInjectionBooster` (e.g. the ProtectAI
+ * DeBERTa booster). When absent or when the booster returns `null` (no key /
+ * offline / timeout), the result is byte-identical to `detectInjectionV2` —
+ * the deterministic floor stands alone. This function is ASYNC and must only
+ * be used on the async scan surfaces (`shield.scan_input_v2`, REST
+ * `/api/evaluate/scan`); the sync `decide()` hot path keeps using
+ * `detectInjectionV2` so signed decisions stay deterministic + reproducible.
+ */
+export interface InjectionBoosterOptions {
+  provider?: PromptInjectionBooster | null;
+}
+
+/**
+ * Defense-in-depth injection scan + optional ML booster. Runs the deterministic
+ * 6-stage detector first, then (if a booster is supplied) asks it to score the
+ * input and merges the result with `Math.max` — the floor is NEVER downgraded:
+ *   - `confidence = max(heuristic, booster)`
+ *   - `risk = 'HIGH'` if EITHER the heuristic OR the booster saw a HIGH signal
+ *   - `evidence = heuristic ∪ booster`
+ *
+ * If the booster throws or returns `null`, the heuristic result is returned
+ * unchanged. See `injection-provider.ts` for the pluggability contract.
+ */
+export async function detectInjectionV2WithBooster(
+  text: string,
+  opts: InjectionBoosterOptions = {},
+): Promise<InjectionResultV2> {
+  const base = detectInjectionV2(text);
+  const provider = opts.provider ?? null;
+  if (!provider) return base;
+
+  let booster: PromptInjectionBoosterResult | null = null;
+  try {
+    booster = await provider.score({
+      text,
+      canonical: base.canonical,
+      heuristicEvidence: base.evidence,
+    });
+  } catch {
+    booster = null;
+  }
+  if (!booster) return base;
+
+  const boosterEvidence = booster.evidence ?? [];
+  const evidence = [...base.evidence, ...boosterEvidence];
+  const highRisk = base.evidence.some((e) => e.risk === 'HIGH') || boosterEvidence.some((e) => e.risk === 'HIGH');
+  const detected = base.detected || Boolean(booster.detected);
+  // Math.max merge — the floor is never downgraded.
+  const confidence = Math.max(base.confidence, booster.confidence ?? 0);
+
+  return {
+    detected,
+    risk: highRisk ? 'HIGH' : base.risk,
+    confidence,
+    evidence,
+    canonical: base.canonical,
   };
 }

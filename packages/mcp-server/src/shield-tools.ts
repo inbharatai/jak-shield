@@ -20,8 +20,8 @@ function ctxFrom(raw: Record<string, string> | undefined): Parameters<typeof mak
   }
   return out;
 }
-import { detectInjection, detectInjectionV2, sanitizeToolOutput } from '@jak-shield/prompt-shield';
-import { detectPII, detectPIIv2, redactPII, scanAndRedact, scanAndRedactObject } from '@jak-shield/dlp';
+import { detectInjection, detectInjectionV2, detectInjectionV2WithBooster, getProtectAiBooster, injectionBoosterEnabled, sanitizeToolOutput } from '@jak-shield/prompt-shield';
+import { detectPII, detectPIIv2, detectPIIv2WithNer, getPresidioNerProvider, piiNerEnabled, redactPII, scanAndRedact, scanAndRedactObject } from '@jak-shield/dlp';
 import { detectSecrets } from '@jak-shield/dlp';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
 import { getAuditLogger } from '@jak-shield/audit-log';
@@ -37,8 +37,7 @@ import {
   POLICY_MODES,
   getRdapProvider,
   rdapEnabled,
-  getCorporateRegistryProvider,
-  corporateRegistryEnabled,
+  getActiveCorporateRegistryProvider,
   setCurrentSector,
   getCurrentSector,
   resolveSectorPreset,
@@ -417,12 +416,19 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
 
   {
     name: 'shield.scan_input_v2',
-    description: 'Defense-in-depth scan: standard regex + Unicode confusables + base64/hex decode + HTML/JSON structural + multilingual + PII with checksum validators. Returns the full evidence tree.',
+    description: 'Defense-in-depth scan: standard regex + Unicode confusables + base64/hex decode + HTML/JSON structural + multilingual + PII with checksum validators. Returns the full evidence tree. When an ML booster is configured (ProtectAI DeBERTa injection via SHIELD_INJECTION_BOOSTER_TOKEN, Presidio PII NER via SHIELD_PRESIDIO_URL), the booster RAISES accuracy on novel/semantic injections and unstructured PII (names, conditions, addresses) — the deterministic floor is never downgraded. The decide() gateway stays heuristic-only (signed + reproducible).',
     inputSchema: z.object({ text: z.string() }),
     async handler(input) {
       const { text } = input as { text: string };
-      const injection = detectInjectionV2(text);
-      const pii = detectPIIv2(text);
+      // ML boosters are env-gated; when absent, the result is byte-identical to
+      // the deterministic floor (detectInjectionV2 / detectPIIv2). The floor is
+      // never downgraded — boosters merge with Math.max / capped NER.
+      const injection = injectionBoosterEnabled()
+        ? await detectInjectionV2WithBooster(text, { provider: getProtectAiBooster() })
+        : detectInjectionV2(text);
+      const pii = piiNerEnabled()
+        ? await detectPIIv2WithNer(text, { ner: getPresidioNerProvider() })
+        : detectPIIv2(text);
       const secrets = detectSecrets(text);
       return {
         injection,
@@ -438,6 +444,11 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
           redacted: pii.redacted,
         },
         secrets: { found: secrets.found, count: secrets.matches.length },
+        // Surface which ML boosters were active so callers see honest coverage.
+        ml_boosters: {
+          injection: injectionBoosterEnabled() ? 'protectai-deberta' : null,
+          pii_ner: piiNerEnabled() ? 'presidio-ner' : null,
+        },
       };
     },
   },
@@ -721,7 +732,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
-        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
+        corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
       });
       return riskCase;
     },
@@ -739,7 +750,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
-        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
+        corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
       });
       return riskCase;
     },
@@ -757,7 +768,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
-        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
+        corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
       });
       return riskCase;
     },
@@ -775,7 +786,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
-        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
+        corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
       });
       return riskCase;
     },
@@ -792,7 +803,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
-        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
+        corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
       });
       return {
         case_id: riskCase.caseId,

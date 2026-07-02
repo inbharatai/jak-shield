@@ -228,9 +228,18 @@ Artifact ──► shield.scan_* ──► scan() [async detector packs] ──�
 |---|---|---|
 | **Stripe webhook** | Documented HMAC-SHA256 Stripe's SDK uses internally — parse `t=`/`v1=`, `createHmac('sha256', secret).update(`${t}.${rawBody}`)`, `timingSafeEqual`, 5-min replay window. **No `stripe` SDK** — self-contained, needs only `STRIPE_WEBHOOK_SECRET`. | `503` + clear error |
 | **Social publish** | Real API calls — `POST api.x.com/2/tweets`, `POST api.linkedin.com/rest/posts` (id from `x-restli-id` header), `POST graph.facebook.com/{page}/feed`. Drafts consumed only on confirmed success. **Instagram honestly rejected** — no text-only API. | `social_not_configured: set <ENV>` |
-| **Corporate registry** | Real Open Corporates API v0.4 — search then per-company officers fetch · free tier 200/mo · name-match (jaccard ≥ 0.5) so loose search never attaches the wrong company's directors. | weight-0 "not assessed" note |
+| **Corporate registry** | **Universal + per-jurisdiction.** Open Corporates API v0.4 (140+ jurisdictions, free tier 200/mo, name-match jaccard ≥ 0.5) is the universal fallback, composed with real country-specific registries: **UK Companies House** (free Basic-auth, directors via `/officers`), **US SAM.gov** (free api_key, existence + registration status — SAM.gov exposes no directors), **Brazil CNPJ via BrasilAPI** (free no-key, CNPJ-only with inline mod-11 checksum, directors from QSA), **India MCA** (configurable-endpoint pluggable slot — no official free API, honest NOT-ASSESSED until you point `SHIELD_MCA_REGISTRY_URL` at your own aggregator). `getActiveCorporateRegistryProvider()` composes every enabled provider into one slot. | weight-0 "not assessed" note |
 
 Every signal carries a required `confidence` + optional `citation` (the honesty-note pattern — hints, not legal determinations). Scores combine via **Noisy-OR** over `weight × confidence`.
+
+**Universal accuracy layer (v0.4) — ML boosters + per-jurisdiction registries.** The deterministic core stays the source of truth on the signed, reproducible, <50 ms p95 `decide()` gateway. Two env-gated, opt-in layers RAISE accuracy on the async scan surfaces (`shield.scan_input_v2`, REST `/api/evaluate/scan`) without ever downgrading the floor:
+
+| Layer | Real engine | Honest when unconfigured |
+|---|---|---|
+| **Prompt-injection ML booster** | **ProtectAI DeBERTa** (`deberta-v3-base-prompt-injection-v2`, open-weight) via HuggingFace Inference API (or `SHIELD_INJECTION_BOOSTER_URL` to self-host). `detectInjectionV2WithBooster` merges with `Math.max` — a heuristic HIGH stays HIGH; the booster can only RAISE confidence / add an `ml-booster` evidence stage. | byte-identical to the 6-stage heuristic floor |
+| **PII NER booster** | **Microsoft Presidio** (self-hosted `POST /analyze`). `detectPIIv2WithNer` merges non-overlapping NER findings capped at 0.85 — checksum-confirmed floor findings always win their spans. Four NER-only types: `PERSON_NAME`, `ORG_NAME`, `STREET_ADDRESS`, `MEDICAL_CONDITION`. | byte-identical floor |
+
+`decide()` never calls either booster (they're off the hot path — perf p95 is unaffected). `scan_input_v2` + REST `/scan` return an `ml_boosters` field honestly surfacing which boosters were active (null when none). Providers are pluggable: `registerInjectionBooster` / `registerPiiNerProvider` let you swap in any HTTP model.
 
 **Tune detection** — policy modes + sector presets layer on top:
 
@@ -263,7 +272,7 @@ Set via `shield.set_policy_mode` and `shield.set_sector` (v0.3). Both persist ac
 **Browser extension** — `apps/extension` (Manifest V3) scans every navigation's URL (and on demand the page text) via the API, badges the tab with the signed verdict, can block high-risk navigations behind a review interstitial. Thin client — detectors run server-side.
 
 **Env vars that enable the live paths** (all optional; honest when absent):
-`STRIPE_WEBHOOK_SECRET` · `SHIELD_OPENCORPORATES_TOKEN` · `SHIELD_RDAP_ENABLE` (default on) · `SHIELD_OSV_ENABLE` (default on) · `SHIELD_BID_HISTORY_ENABLE` (default on) · `SHIELD_CORPORATE_REGISTRY_ENABLE` (default on) · `SOCIAL_TWITTER_ACCESS_TOKEN` · `SOCIAL_LINKEDIN_ACCESS_TOKEN` + `SOCIAL_LINKEDIN_AUTHOR_URN` · `SOCIAL_FACEBOOK_PAGE_ID` + `SOCIAL_FACEBOOK_PAGE_ACCESS_TOKEN`. Operators obtain delegated-action credentials via the platform's own OAuth flow — same pattern as `STRIPE_WEBHOOK_SECRET`.
+`STRIPE_WEBHOOK_SECRET` · `SHIELD_OPENCORPORATES_TOKEN` · `SHIELD_RDAP_ENABLE` (default on) · `SHIELD_OSV_ENABLE` (default on) · `SHIELD_BID_HISTORY_ENABLE` (default on) · `SHIELD_CORPORATE_REGISTRY_ENABLE` (default on) · `SHIELD_COMPANIES_HOUSE_TOKEN` · `SHIELD_SAMGOV_API_KEY` · `SHIELD_CNPJ_ENABLE` (default on) · `SHIELD_MCA_REGISTRY_URL` · `SHIELD_INJECTION_BOOSTER_TOKEN` (+ `_MODEL` / `_URL`) · `SHIELD_PRESIDIO_URL` (+ `_LANG`) · `SOCIAL_TWITTER_ACCESS_TOKEN` · `SOCIAL_LINKEDIN_ACCESS_TOKEN` + `SOCIAL_LINKEDIN_AUTHOR_URN` · `SOCIAL_FACEBOOK_PAGE_ID` + `SOCIAL_FACEBOOK_PAGE_ACCESS_TOKEN`. Operators obtain delegated-action credentials via the platform's own OAuth flow — same pattern as `STRIPE_WEBHOOK_SECRET`.
 
 **Honest limits (surfaced in disclaimers, not hidden):**
 - Live GSTN registration status needs the authenticated GSTN API (no free public one) — JAK Shield validates the GSTIN checksum + structure offline, which catches fabricated GSTINs, but **structural validity ≠ active registration**. Open Corporates free tier = 200/mo; without a token, weight-0 "not assessed" notes (never false confidence).
@@ -451,10 +460,10 @@ Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mj
 | Suite | Result |
 |---|---|
 | Clean build | **34 / 34 build tasks** ✅ (37 workspace packages) |
-| Unit + security tests | **359 passing** — 148 risk-detectors · 73 policy-engine · 52 dlp · 31 e2e security · 20 prompt-injection · 17 core · 10 social · 8 observability ✅ |
+| Unit + security tests | **413 passing** — 187 risk-detectors · 73 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 17 core · 10 social · 8 observability ✅ |
 | Adversarial bench | **56 / 56 (100 %)** — 45 tool-call + 11 artifact ✅ |
-| Decision latency | ~**776 dec/sec** best run · p50 ~**1.2 ms** · p95 ~**2.3 ms** · p99 ~**3–4 ms** ✅ (quiet host) |
-| Decision SLO | p95 < 50 ms — **~21× margin** at best run |
+| Decision latency | ~**2060 dec/sec** best run · p50 ~**0.46 ms** · p95 ~**0.75 ms** · p99 ~**1.4 ms** ✅ (quiet host) |
+| Decision SLO | p95 < 50 ms — **~66× margin** at best run |
 
 <details>
 <summary><b>📊 Full benchmark breakdown</b></summary>

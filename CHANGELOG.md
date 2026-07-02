@@ -4,6 +4,56 @@ All notable changes to JAK Shield are documented here. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added — Universal accuracy layer: pluggable ML boosters + per-jurisdiction registries (v0.4)
+
+The deterministic core stays the source of truth on the signed, reproducible,
+<50ms p95 `decide()` gateway. Two new env-gated, opt-in layers RAISE accuracy
+on the async scan surfaces (`shield.scan_input_v2`, REST `/api/evaluate/scan`)
+without ever downgrading the floor — and "universal" becomes real per country
+instead of a label.
+
+- **Prompt-injection ML booster (ProtectAI DeBERTa).** New pluggable
+  `PromptInjectionBooster` interface + registry
+  (`packages/prompt-shield/src/injection-provider.ts`); `detectInjectionV2WithBooster`
+  async wrapper merges the booster with `Math.max` so a heuristic HIGH stays
+  HIGH. The ProtectAI `deberta-v3-base-prompt-injection-v2` HTTP provider
+  (`protectai-provider.ts`) is env-gated via `SHIELD_INJECTION_BOOSTER_TOKEN`
+  (HuggingFace Inference API by default; `SHIELD_INJECTION_BOOSTER_URL` to
+  self-host). New `ml-booster` evidence stage. Honest-null when unconfigured →
+  byte-identical to the 6-stage heuristic floor. `decide()` never calls it.
+- **PII NER booster (Microsoft Presidio).** New pluggable `PiiNerProvider`
+  interface + registry (`packages/dlp/src/pii-ner-provider.ts`);
+  `detectPIIv2WithNer` async wrapper merges non-overlapping NER findings
+  (capped at 0.85) — checksum-confirmed floor findings always win their spans.
+  Four NER-only `PIITypeV2` types added: `PERSON_NAME`, `ORG_NAME`,
+  `STREET_ADDRESS`, `MEDICAL_CONDITION`. Presidio HTTP provider
+  (`presidio-ner-provider.ts`) env-gated via `SHIELD_PRESIDIO_URL`. Honest-[]
+  when unconfigured → byte-identical floor. `decide()` never calls it.
+- **Universal per-jurisdiction corporate registries.** New jurisdiction-keyed
+  registry + composite resolver
+  (`corporate-registry-registry.ts`/`corporate-registry-active.ts`).
+  `getActiveCorporateRegistryProvider()` composes every enabled provider into
+  the single `ScanOptions.corporateRegistry` slot. Four real, env-gated,
+  honest-null providers shipped: **UK Companies House** (`companies-house.ts`,
+  free Basic-auth, directors via /officers), **US SAM.gov** (`sam-gov.ts`, free
+  api_key, existence + registration status — directors not exposed by SAM.gov),
+  **Brazil CNPJ via BrasilAPI** (`cnpj-brazil.ts`, free no-key, CNPJ-only with
+  inline mod-11 checksum, directors from QSA), **India MCA**
+  (`mca-india.ts`, configurable-endpoint pluggable slot — no official free API,
+  honest NOT-ASSESSED by default). Open Corporates stays the universal fallback.
+  `vendor-graph.ts` unchanged — it still calls `ctx.corporateRegistry.lookupCompany`,
+  now backed by the composite. `SHIELD_CORPORATE_REGISTRY_ENABLE=0` (bench/CI)
+  disables the lot → vendor-graph honestly marks director linkage NOT assessed.
+- `shield.scan_input_v2` + REST `/api/evaluate/scan` now return an `ml_boosters`
+  field honestly surfacing which boosters were active (null when none).
+- `.env.example` documents all new env vars. New tests:
+  `injection-booster.test.ts` (floor-never-downgraded contract), `pii-ner-provider.test.ts`
+  (overlap-drop, cap, pii-fp-luhn regression), `corporate-registry-registry.test.ts`
+  (dispatch + composite director merge), plus per-provider tests for
+  companies-house / sam-gov / cnpj-brazil / mca-india. Bench stays 56/56
+  deterministic (all live providers force-off); perf p95 unaffected (boosters
+  are off the `decide()` hot path).
+
 ### Added — User-controlled pause + resume (v0.3 headline)
 
 The companion feature to v0.2's per-call block override: when a user knows

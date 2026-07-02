@@ -1,8 +1,8 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { evaluateAndMaybeExecute, makeContext } from '@jak-shield/mcp-server';
 import { decisionToJson } from '@jak-shield/core';
-import { detectInjectionV2, sanitizeToolOutput } from '@jak-shield/prompt-shield';
-import { detectPIIv2, detectPIIDeep, detectSecrets, redactPII } from '@jak-shield/dlp';
+import { detectInjectionV2, detectInjectionV2WithBooster, getProtectAiBooster, injectionBoosterEnabled, sanitizeToolOutput } from '@jak-shield/prompt-shield';
+import { detectPIIv2, detectPIIv2WithNer, detectPIIDeep, detectSecrets, getPresidioNerProvider, piiNerEnabled, redactPII } from '@jak-shield/dlp';
 import { evaluateRegulatoryHints } from '@jak-shield/policy-engine';
 
 export const evaluateRoutes: FastifyPluginAsync = async (app) => {
@@ -35,8 +35,12 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
     if (typeof text !== 'string') {
       return reply.code(400).send({ error: 'text (string) required' });
     }
-    const injection = detectInjectionV2(text);
-    const pii = detectPIIv2(text);
+    const injection = injectionBoosterEnabled()
+      ? await detectInjectionV2WithBooster(text, { provider: getProtectAiBooster() })
+      : detectInjectionV2(text);
+    const pii = piiNerEnabled()
+      ? await detectPIIv2WithNer(text, { ner: getPresidioNerProvider() })
+      : detectPIIv2(text);
     const secrets = detectSecrets(text);
     return {
       injection: {
@@ -61,6 +65,10 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
       secrets: {
         found: secrets.found,
         count: secrets.matches.length,
+      },
+      ml_boosters: {
+        injection: injectionBoosterEnabled() ? 'protectai-deberta' : null,
+        pii_ner: piiNerEnabled() ? 'presidio-ner' : null,
       },
     };
   });

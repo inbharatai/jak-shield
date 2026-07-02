@@ -35,6 +35,7 @@ import {
   imeiValid,
   macValid,
 } from './validators.js';
+import type { PiiNerFinding, PiiNerProvider } from './pii-ner-provider.js';
 
 export type PIITypeV2 =
   | 'EMAIL'
@@ -63,7 +64,15 @@ export type PIITypeV2 =
   | 'BITCOIN_ADDR'
   | 'ETHEREUM_ADDR'
   | 'IMEI'
-  | 'MAC_ADDR';
+  | 'MAC_ADDR'
+  // NER-only types — no checksum, detected by an optional `PiiNerProvider`
+  // (e.g. Microsoft Presidio). The deterministic LAYERS below never emit these;
+  // they are merged in by `detectPIIv2WithNer` and capped below the structured
+  // ceiling so a checksum-confirmed finding always outranks NER.
+  | 'PERSON_NAME'
+  | 'ORG_NAME'
+  | 'STREET_ADDRESS'
+  | 'MEDICAL_CONDITION';
 
 export interface PIIFindingV2 {
   type: PIITypeV2;
@@ -294,6 +303,10 @@ const REDACTION_LABEL: Record<PIITypeV2, string> = {
   ETHEREUM_ADDR: '[REDACTED-ETH]',
   IMEI: '[REDACTED-IMEI]',
   MAC_ADDR: '[REDACTED-MAC]',
+  PERSON_NAME: '[REDACTED-NAME]',
+  ORG_NAME: '[REDACTED-ORG]',
+  STREET_ADDRESS: '[REDACTED-ADDRESS]',
+  MEDICAL_CONDITION: '[REDACTED-CONDITION]',
 };
 
 export interface PIIScanResultV2 {
@@ -397,4 +410,95 @@ export function detectPIIDeep(
     }
   }
   return { findings, redacted: out };
+}
+
+/**
+ * Options for the NER-boosted PII scan.
+ *
+ * `ner` is an optional `PiiNerProvider` (e.g. a Microsoft Presidio HTTP service).
+ * When absent, or when the provider returns no findings (no endpoint / offline /
+ * timeout), the result is byte-identical to `detectPIIv2` — the deterministic
+ * floor stands alone. ASYNC; use only on the async scan surfaces
+ * (`shield.scan_input_v2`, REST `/api/evaluate/scan`). The sync `decide()` path
+ * keeps using `detectPIIv2` so signed decisions stay deterministic.
+ */
+export interface PiiNerOptions {
+  /** Input field name (threaded into findings, mirroring `detectPIIv2`). */
+  field?: string;
+  /** Optional NER booster. */
+  ner?: PiiNerProvider | null;
+}
+
+/** NER confidence is capped below the structured/checksum ceiling so a
+ *  checksum-confirmed finding (which can reach ~1.0) always outranks NER. */
+const NER_CONFIDENCE_CAP = 0.85;
+/** NER types — only these may be contributed by a booster. */
+const NER_TYPES: ReadonlySet<PIITypeV2> = new Set<PIITypeV2>([
+  'PERSON_NAME',
+  'ORG_NAME',
+  'STREET_ADDRESS',
+  'MEDICAL_CONDITION',
+]);
+
+/**
+ * Deterministic PII scan + optional NER booster. Runs the LAYERS floor first,
+ * then (if a booster is supplied) asks it for unstructured PII and merges the
+ * non-overlapping findings, capped at `NER_CONFIDENCE_CAP`. The floor is NEVER
+ * downgraded: overlapping NER spans are dropped, and NER confidence never
+ * exceeds the cap. If the booster throws, the floor result is returned.
+ */
+export async function detectPIIv2WithNer(
+  text: string,
+  opts: PiiNerOptions = {},
+): Promise<PIIScanResultV2> {
+  const base = detectPIIv2(text, opts.field);
+  const ner = opts.ner ?? null;
+  if (!ner) return base;
+
+  let nerFindings: PiiNerFinding[] = [];
+  try {
+    nerFindings = await ner.detect(text, opts.field);
+  } catch {
+    nerFindings = [];
+  }
+  if (!nerFindings.length) return base;
+
+  const merged = [...base.findings];
+  for (const nf of nerFindings) {
+    if (!NER_TYPES.has(nf.type)) continue; // booster may only add NER types
+    if (
+      !Number.isInteger(nf.startIndex) ||
+      !Number.isInteger(nf.endIndex) ||
+      nf.startIndex < 0 ||
+      nf.endIndex > text.length ||
+      nf.endIndex <= nf.startIndex
+    ) {
+      continue;
+    }
+    // Drop NER spans that overlap a deterministic finding — the floor wins.
+    const overlaps = base.findings.some((f) => nf.startIndex < f.endIndex && nf.endIndex > f.startIndex);
+    if (overlaps) continue;
+    const confidence = Math.min(NER_CONFIDENCE_CAP, Math.max(0, nf.confidence ?? 0));
+    if (confidence < MIN_EMIT_CONFIDENCE) continue;
+    merged.push({
+      type: nf.type,
+      sample: text.slice(nf.startIndex, nf.endIndex),
+      startIndex: nf.startIndex,
+      endIndex: nf.endIndex,
+      validators: nf.validators?.length ? nf.validators : ['ner'],
+      confidence,
+      field: opts.field,
+    });
+  }
+
+  if (merged.length === base.findings.length) return base; // nothing merged
+
+  // Rebuild redacted text from the merged set.
+  const sortedDesc = [...merged].sort((a, b) => b.startIndex - a.startIndex);
+  let redacted = text;
+  for (const f of sortedDesc) {
+    redacted = redacted.slice(0, f.startIndex) + REDACTION_LABEL[f.type] + redacted.slice(f.endIndex);
+  }
+  const maxConfidence = merged.reduce((m, f) => Math.max(m, f.confidence), 0);
+  return { findings: merged, redacted, maxConfidence };
 }

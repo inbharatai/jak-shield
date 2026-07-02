@@ -31,6 +31,49 @@ export {
   getCorporateRegistryProvider,
   corporateRegistryEnabled,
 } from './tender-risk/open-corporates.js';
+// Universal per-jurisdiction corporate-registry providers (v0.4): real, env-gated
+// first-class providers consulted IN ADDITION to the Open Corporates universal
+// fallback. Each is independent + honest-null when its token/URL is absent.
+export {
+  createCompaniesHouseProvider,
+  getCompaniesHouseProvider,
+  companiesHouseEnabled,
+} from './tender-risk/companies-house.js';
+export {
+  createSamGovProvider,
+  getSamGovProvider,
+  samGovEnabled,
+} from './tender-risk/sam-gov.js';
+export {
+  createCnpjBrazilProvider,
+  getCnpjBrazilProvider,
+  cnpjBrazilEnabled,
+} from './tender-risk/cnpj-brazil.js';
+export {
+  createMcaIndiaProvider,
+  getMcaIndiaProvider,
+  mcaIndiaEnabled,
+} from './tender-risk/mca-india.js';
+// Jurisdiction-keyed registry + composite resolver + active-source helpers.
+// `getActiveCorporateRegistryProvider()` composes every enabled provider into
+// the single `ScanOptions.corporateRegistry` slot; community providers register
+// via `registerCorporateRegistryProvider(jurisdiction, provider)`.
+export {
+  registerCorporateRegistryProvider,
+  selectCorporateRegistryProvider,
+  setUniversalCorporateRegistryFallback,
+  getUniversalCorporateRegistryFallback,
+  listCorporateRegistryJurisdictions,
+  listCorporateRegistryProviders,
+  resolveCorporateRegistries,
+  composeCorporateRegistries,
+  clearCorporateRegistryRegistry,
+} from './tender-risk/corporate-registry-registry.js';
+export {
+  getActiveCorporateRegistryProvider,
+  anyCorporateRegistryEnabled,
+  activeCorporateRegistrySources,
+} from './tender-risk/corporate-registry-active.js';
 // Sector presets (Phase 3): a higher-level deployment context (government /
 // healthcare / education / finance) that selects a base policy mode, tightens
 // thresholds + sensitivity, and stamps cases with the sector's compliance tags.
