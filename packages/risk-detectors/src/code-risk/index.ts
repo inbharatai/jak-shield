@@ -10,19 +10,20 @@ import { testGapRisk } from './test-gap-risk.js';
 
 export const CODE_RISK_DISCLAIMER =
   'code-risk is static + heuristic. It reuses the DLP secret detector and mirrors the tool-call ' +
-  'dangerous-shell/SQL patterns, but does NOT run a full SAST engine, dependency CVE feed, or test-coverage ' +
-  'analysis in Phase 1. Test-gap detection needs diff context (GitHub PR / IDE integration, Phase 2). ' +
-  'A clean scan is not a security sign-off.';
+  'dangerous-shell/SQL patterns, runs a LIVE OSV.dev dependency CVE feed (on by default; cited per vuln), ' +
+  'and flags test-gap risk from a PR diff (added source without colocated tests). It does NOT run a full ' +
+  'SAST engine, execute tests, or measure coverage. The absence of an OSV vuln signal is never a security ' +
+  'sign-off (a 0-day won\'t be in OSV yet). A clean scan is not a security sign-off.';
 
 export const codeRiskPack = {
   name: 'code-risk' as const,
   matches: (kind: ArtifactKind) => kind === 'code',
-  run(artifact: ArtifactRef, _ctx: ScanContext): RiskFinding {
+  async run(artifact: ArtifactRef, _ctx: ScanContext): Promise<RiskFinding> {
     const signals = [
       ...secretsRisk(artifact),
       ...dangerousCodeRisk(artifact),
       ...bugPatternsRisk(artifact),
-      ...dependencyRisk(artifact),
+      ...(await dependencyRisk(artifact)),
       ...testGapRisk(artifact),
     ];
     const score = combineSignals(signals);

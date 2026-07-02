@@ -13,6 +13,8 @@
  *     scans of the same host don't re-hit the network.
  *   - Offline-fail-honest: any fetch/parse failure returns `null` — detectors
  *     record "registry unavailable", never "verified clean".
+ *   - ON by default in production (free + unauthenticated). The benchmark, CI,
+ *     and the mcp-smoke set `SHIELD_RDAP_ENABLE=0` to stay deterministic.
  *   - Never raises signals itself; it only resolves a `DomainRecord`. The
  *     url-risk pack turns the record into honest `RiskSignal`s.
  */
@@ -128,7 +130,9 @@ export function getRdapProvider(): RegistryProvider {
   return sharedRdap;
 }
 
-/** Whether RDAP lookups are enabled for the process (opt-in, keeps bench deterministic). */
+/** Whether RDAP lookups are enabled for the process. ON by default so real
+ *  scans are live (RDAP is free + unauthenticated); the benchmark + CI set
+ *  `SHIELD_RDAP_ENABLE=0` to keep them deterministic + offline. */
 export function rdapEnabled(): boolean {
-  return process.env.SHIELD_RDAP_ENABLE === '1';
+  return process.env.SHIELD_RDAP_ENABLE !== '0';
 }

@@ -1,14 +1,25 @@
 /**
- * Dependency risk — Phase 1 is lexical/insecure-transport only (flag deps
- * resolved over plain http / git+http, and unpinned floating majors for
- * security-sensitive packages). A real CVE feed is a Phase 2 integration.
+ * Dependency risk — real + live.
+ *
+ * Two layers, both honest:
+ *   1. Lexical (always on, sync, no network): insecure git/http transport,
+ *      and unpinned floating majors for security-sensitive packages.
+ *   2. Live OSV.dev CVE feed (on by default in prod, injectable fetch, timeout
+ *      + cache): for every pinned npm dep in a package.json manifest, query
+ *      OSV and emit a cited, severity-scaled vulnerability signal.
+ *
+ * The pack's `run()` is async so the OSV lookups can run; `scan()` already
+ * awaits pack runs. OSV failures / disabled / non-manifest content → no vuln
+ * signal (never "verified safe" — the disclaimer says so).
  */
 import type { RiskSignal } from '../shared/types.js';
 import type { ArtifactRef } from '../shared/types.js';
+import { dependencyVulnerabilitySignals, type OsvOptions } from './osv-vulns.js';
 
 const SENSITIVE_PACKAGES = ['express', 'fastify', 'next', 'react', 'axios', 'node'];
 
-export function dependencyRisk(artifact: ArtifactRef): RiskSignal[] {
+/** Lexical dependency signals — always on, sync, no network. */
+export function dependencyLexicalRisk(artifact: ArtifactRef): RiskSignal[] {
   const text = artifact.content ?? '';
   if (!text) return [];
   const signals: RiskSignal[] = [];
@@ -40,4 +51,11 @@ export function dependencyRisk(artifact: ArtifactRef): RiskSignal[] {
   }
 
   return signals;
+}
+
+/** Full dependency risk — lexical (sync) + live OSV CVE feed (async). */
+export async function dependencyRisk(artifact: ArtifactRef, osvOpts: OsvOptions = {}): Promise<RiskSignal[]> {
+  const lexical = dependencyLexicalRisk(artifact);
+  const vulns = artifact.content ? await dependencyVulnerabilitySignals(artifact.content, osvOpts) : [];
+  return [...lexical, ...vulns];
 }

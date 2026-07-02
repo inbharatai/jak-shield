@@ -78,8 +78,8 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
     const riskCase = await scan(artifact, {
       policyMode: body.policyMode,
       watchlists: body.watchlists ?? EMPTY_WATCHLISTS,
-      // RDAP registry is opt-in (SHIELD_RDAP_ENABLE=1) so the REST scanner stays
-      // deterministic + latency-bounded unless a deployment enables live lookups.
+      // RDAP registry is ON by default (free + unauthenticated, 2.5s timeout +
+      // 1h cache). Set SHIELD_RDAP_ENABLE=0 for offline/deterministic runs.
       registry: rdapEnabled() ? (getRdapProvider() as RegistryProvider) : undefined,
     });
     return riskCase;

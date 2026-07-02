@@ -12,6 +12,7 @@
  */
 import type { RiskSignal } from '../shared/types.js';
 import type { TenderDescriptor } from './tender-parser.js';
+import { gstinSignals } from './gstin-validation.js';
 
 const FREE_EMAIL_PROVIDERS = ['gmail.', 'yahoo.', 'outlook.', 'hotmail.', 'rediffmail.', 'live.', 'protonmail.'];
 const HOURS = 24 * 60 * 60 * 1000;
@@ -146,6 +147,12 @@ export function tenderSignals(d: TenderDescriptor): RiskSignal[] {
       validators: ['bidder-count'],
     });
   }
+
+  // Real GSTIN validation (offline, free) — a quoted GSTIN that fails the
+  // official mod-36 checksum / structure is a computable fraud indicator.
+  // Honest: a GSTIN that PASSES emits no signal here (structural validity ≠
+  // active registration — see the pack disclaimer).
+  for (const s of gstinSignals(d.rawText)) signals.push(s);
 
   return signals;
 }

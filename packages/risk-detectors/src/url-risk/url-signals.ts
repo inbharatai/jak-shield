@@ -2,8 +2,10 @@
  * URL / phishing signals. Reuses the denylist + disallowed-scheme logic from
  * `packages/policy-engine/src/rules/browser-scrape.ts` and adds:
  * IP-literal hosts, punycode/typosquatting, suspicious TLDs, credentials in the
- * URL, and non-HTTPS login-looking paths. Live WHOIS / registration-age is a
- * Phase 2 integration; the `recently-registered` heuristic here is lexical-only.
+ * URL, and non-HTTPS login-looking paths. Live RDAP registry lookups
+ * (registration age / status / registrar) run via `registrySignals()` when a
+ * `RegistryProvider` is injected — ON by default in production (see rdap.ts);
+ * without one, `recently-registered` falls back to a lexical-only heuristic.
  */
 import type { RiskSignal } from '../shared/types.js';
 import type { ArtifactRef } from '../shared/types.js';

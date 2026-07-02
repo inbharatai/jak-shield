@@ -33,6 +33,10 @@ async function main() {
       SHIELD_DEFAULT_TENANT_ID: 'bench',
       SHIELD_DEFAULT_USER_ROLE: 'TENANT_ADMIN',
       SHIELD_CORPORATE_DOMAINS: 'corp.com',
+      // RDAP is live + on by default in production; the bench keeps it offline
+      // so the 56 scenarios stay deterministic + latency-bounded.
+      SHIELD_RDAP_ENABLE: '0',
+      SHIELD_OSV_ENABLE: '0',
       LOG_LEVEL: 'error',
     },
   });

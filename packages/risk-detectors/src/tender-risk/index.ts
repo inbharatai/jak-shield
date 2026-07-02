@@ -9,11 +9,13 @@ import { vendorGraphSignals, VENDOR_GRAPH_DISCLAIMER } from './vendor-graph.js';
 import { bidPatternSignals, BID_PATTERN_DISCLAIMER } from './bid-patterns.js';
 
 export const TENDER_RISK_DISCLAIMER = [
-  'tender-risk is heuristic + lexical. It does not validate GST/PAN/company registries, vendor ownership',
-  'graphs, or historical bid patterns in Phase 1.',
+  'tender-risk is heuristic + lexical. It DOES validate quoted GSTINs structurally and against the official',
+  'mod-36 checksum (a fabricated GSTIN is a computable fraud indicator), but structural/checksum validity is',
+  'NOT proof of active registration or of the claimed legal name — live GSTN status needs the authenticated',
+  'GSTN API. It does not resolve vendor ownership graphs or historical bid collusion from a live registry.',
   VENDOR_GRAPH_DISCLAIMER,
   BID_PATTERN_DISCLAIMER,
-  'A low score is not a clean-bill-of-tender; use with registry data for procurement decisions.',
+  'A low score is not a clean-bill-of-tender; use with live registry data for procurement decisions.',
 ].join(' ');
 
 export const tenderRiskPack = {
