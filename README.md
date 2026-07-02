@@ -6,15 +6,15 @@
 
 ### **The universal security gateway for AI agents — and a universal risk detector for everything they touch.**
 
-*Every Claude / OpenAI / Cursor / VS Code / LangChain / CrewAI tool call passes through Shield first.<br/>Block destructive actions, redact PII, detect prompt injection, require human approval — before the agent touches the real world.<br/>Override with scrutiny when you know better. Pause for bounded ops windows. **CRITICAL rules** (`rm -rf /`, `DROP TABLE`, prod-deploy, payments) **never yield.***
+*Every Claude · OpenAI · Cursor · VS Code · LangChain · CrewAI tool call passes through Shield first.<br/>Block destructive actions, redact PII, detect prompt injection, require human approval — before the agent touches the real world.<br/>Override with scrutiny when you know better. Pause for bounded ops windows. **CRITICAL rules** (`rm -rf /`, `DROP TABLE`, prod-deploy, payments) **never yield.***
 
-*New in v0.3 — **universal risk detectors**: scan tenders, emails, source code, URLs, and media for scams, procurement fraud, hardcoded secrets, phishing, and unsafe code — the same signed-decision / audit / approval spine, now applied to **artifacts**, not just tool calls.*
+*New in v0.3 — **universal risk detectors**: scan tenders, emails, source code, URLs, and media for scams, procurement fraud, hardcoded secrets, phishing, and unsafe code — the same signed-decision / audit / approval spine, now applied to **artifacts**, not just tool calls. Phase 3 made every detector **real and live — no mocks, no stubs, no half measures**: real PDF/Excel extraction, real OSV.dev CVE feed, real Open Corporates registry, real RDAP, real Stripe webhook HMAC, real social publish, real per-tenant bid-collusion engine.*
 
 <br/>
 
 [![Release](https://img.shields.io/github/v/release/inbharatai/jak-shield?style=for-the-badge&logo=github&color=7C3AED)](../../releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/inbharatai/jak-shield/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-267%20passing-brightgreen?style=for-the-badge)](#-test--benchmark-results)
+[![Tests](https://img.shields.io/badge/tests-359%20passing-brightgreen?style=for-the-badge)](#-test--benchmark-results)
 [![Adversarial Bench](https://img.shields.io/badge/adversarial%20bench-56%2F56-brightgreen?style=for-the-badge)](./bench/scenarios.json)
 [![Decision Latency](https://img.shields.io/badge/p95%20latency-~2.3ms-blue?style=for-the-badge)](./bench/perf-bench.mjs)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](./LICENSE)
@@ -40,17 +40,19 @@
 
 In 2026 every AI agent — Claude, OpenAI, Cursor, VS Code Copilot, the LangChain / CrewAI / Vercel AI graph you shipped last Tuesday — has the power to **send email, query Postgres, run shell commands, call GitHub, post to Slack, move money**. None of them ask first.
 
-**One prompt injection in a webpage. One hallucinated `DROP TABLE`. One leaked SSN in an email body. One bad day.**
+**One prompt injection in a webpage. One hallucinated `DROP TABLE`. One leaked SSN in an email body. One forged tender. One bad day.**
 
-JAK Shield sits between any MCP-compatible AI client (or framework, via adapter) and the real tools, intercepting every call:
+JAK Shield sits between any MCP-compatible AI client (or framework, via adapter) and the real tools, intercepting every call — and, new in v0.3, it also scores **artifacts** (tenders, emails, code, URLs, media) through the same signed spine:
 
 ```
  AI Agent ─► JAK Shield ─► [policy engine + DLP + injection scan + taint + approval] ─► real tool
                                 ↑
                           override (v0.2) · pause (v0.3) · always-on CRITICAL block
+
+ Artifact ─► shield.scan_* ─► scan() [async detector packs] ─► signed RiskCase ─► (report / dashboard / decide() bridge)
 ```
 
-It's the **MCP-native** security layer your agents need — open-source, deterministic, signed, auditable, and **~2 ms p95** end-to-end through MCP stdio. The full pipeline is ten stages of which the deterministic engine has final say; the OpenAI classifier (when configured) advises but never overrides.
+It's the **MCP-native** security layer your agents need — open-source, deterministic, signed, auditable, and **~2 ms p95** end-to-end through MCP stdio on a quiet host. The full pipeline is ten stages of which the deterministic engine has final say; the OpenAI classifier (when configured) advises but never overrides.
 
 > **What "the human stays in control" actually means here.**
 >
@@ -62,7 +64,7 @@ It's the **MCP-native** security layer your agents need — open-source, determi
 >
 > **The bright line: CRITICAL rules never yield.** `rm -rf /`, `DROP TABLE` without `WHERE`, `mkfs`, fork bombs, prod-deploy without ticket, payment without idempotency, capability-token replay or tamper, offensive-cyber, prompt-injection input — none of these are overridable, pausable, or escapable. The user changes the request, not the verdict. Tested and enforced in code via `NEVER_OVERRIDABLE_RULES` (`packages/policy-engine/src/block-override.ts`) and `NEVER_PAUSABLE_RULES` (`packages/policy-engine/src/shield-pause.ts`).
 >
-> Every override and every pause is audit-logged with the human's user id and the written reason — see the [How blocks, approvals, overrides, and pause actually work](#-how-blocks-approvals-overrides-and-pause-actually-work) section for the full lifecycle.
+> Every override and every pause is audit-logged with the human's user id and the written reason — see [How blocks, approvals, overrides, and pause actually work](#-how-blocks-approvals-overrides-and-pause-actually-work) for the full lifecycle.
 
 ---
 
@@ -94,7 +96,7 @@ Agent:  uses gmail.send_email with body containing SSN 123-45-6789, Aadhaar 2341
 
 Same payload sent through any other MCP client *without* Shield — quietly leaves your network.
 
-**Override path** (new in v0.2):
+**Override path** (v0.2):
 
 ```
 You:    "I vetted partner@external.com yesterday — accept the risk and send."
@@ -116,6 +118,26 @@ Agent:  shield.override_block({
 
 If the same agent then tries to delete the customer table 30 seconds later, the override does *not* save it — that BLOCK is now hard, no second chance until you `shield.stand_down` or the window expires.
 
+**Artifact scan path** (v0.3 — real and live):
+
+```
+You:    "Review this tender PDF before we bid."
+
+Agent:  shield.scan_tender({ artifact: { kind: 'tender', content: <PDF text> }, policyMode: 'procurement' })
+
+🛡️ JAK Shield RiskCase (HMAC-signed):
+   score:               0.82
+   recommendedAction:   requires_approval
+   findings:
+     - tender-risk · short-deadline (18h)        weight 0.55  confidence 0.9
+     - tender-risk · emd-to-private-account      weight 0.80  confidence 0.95
+     - tender-risk · gstin-checksum-invalid      weight 0.45  confidence 1.0
+   compliance:  DPDP · GDPR
+   signature:  9f1c… (HMAC-verified)
+```
+
+Every signal carries a required `confidence` + optional `citation`. A clean scan is **never** an authenticity verdict — the disclaimers say so.
+
 ---
 
 ## 🚀 Quick start
@@ -129,7 +151,7 @@ pnpm install && pnpm build
 node scripts/install-claude-desktop-mcp.mjs   # auto-wires Claude Desktop
 ```
 
-Restart Claude Desktop. Ask: *"What jak-shield tools do you have?"* — you'll see **35 `shield.*` tools** + the connector wrappers (Gmail, GitHub, Postgres, Supabase, shell, filesystem, browser, HTTP, Slack, SMS, webhook, Google Drive, social).
+Restart Claude Desktop. Ask: *"What jak-shield tools do you have?"* — you'll see **37 `shield.*` tools** + the connector wrappers (Gmail, GitHub, Postgres, Supabase, shell, filesystem, browser, HTTP, Slack, SMS, webhook, Google Drive, social).
 
 ### 🌍 Works with any MCP-compatible AI client (and most others via adapter)
 
@@ -220,7 +242,7 @@ curl -L -o jak-shield.mcpb https://github.com/inbharatai/jak-shield/releases/dow
 
 ### Download a specific release
 
-- **[v0.3.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.3.0)** — latest · user-controlled pause + auto-resume
+- **[v0.3.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.3.0)** — latest · universal risk detectors + user-controlled pause + auto-resume
 - **[v0.2.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.2.0)** — block override + heightened scrutiny
 - **[v0.1.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.1.0)** — initial public release
 
@@ -281,11 +303,12 @@ curl -s localhost:4100/api/risk/report -H 'content-type: application/json' \
 
 Equivalent MCP tool: `shield.export_report`.
 
-### Step 5 — Tune detection (policy mode + watchlists)
+### Step 5 — Tune detection (policy mode + sector + watchlists)
 
 Dashboard → `Risk settings` page (`/risk-settings`):
 
 - **Policy mode** — `general` (balanced) · `procurement` (tender review) · `regulated` (HIPAA/GDPR/DPDP) · `strict` (max sensitivity). One click to switch; persists across restarts.
+- **Sector preset** *(v0.3)* — `government` / `healthcare` / `education` / `finance` — selects a base policy mode, tightens thresholds + sensitivity for the regulatory frame, and stamps every case with the sector's compliance tags (e.g. healthcare → HIPAA + GDPR + DPDP). Set via `shield.set_sector`.
 - **Watchlists** — add trusted vendors, blocked domains, or suspicious payment accounts. Persisted to a durable sink (Prisma when `DATABASE_URL` is set, else an atomic JSON-file store).
 
 ```bash
@@ -326,7 +349,7 @@ When a scan flags something that needs a human, triage it with `shield.review_ca
 - Caught Cyrillic confusables + base64-encoded + Russian polyglot attack in production
 
 ### 🩺 PII detection with cryptographic validators
-- **28 PII types** including SSN · Aadhaar · IBAN · PAN · NRIC · CPF · CNPJ · SIN · TFN · EIN · IMEI · Bitcoin · Ethereum
+- **27 PII types** including SSN · Aadhaar · IBAN · PAN · NRIC · CPF · CNPJ · SIN · TFN · EIN · IMEI · Bitcoin · Ethereum
 - Luhn (credit cards), Verhoeff (Aadhaar), mod-97 (IBAN), ABA, mod-11 (NHS) checksum validation
 - Context-window confidence scoring
 - 12 secret types: AWS · GitHub · Stripe · OpenAI · Anthropic · GCP · JWT · PEM · …
@@ -340,7 +363,7 @@ When a scan flags something that needs a human, triage it with `shield.review_ca
 - Blocks UNTRUSTED data flowing into sensitive sinks
 
 ### 🔗 Cross-call attack-chain detection
-- 20 multi-step attack patterns (read PII → exfiltrate, credential harvest, recon → destroy, etc.)
+- 19 multi-step attack patterns (read PII → exfiltrate, credential harvest, recon → destroy, etc.)
 - Data-flow tracking (output of step N → args of step N+1)
 - Time-decay weighting
 
@@ -368,20 +391,20 @@ When a scan flags something that needs a human, triage it with `shield.review_ca
 - Boot-time refusal in `NODE_ENV=production` if dev secrets detected
 
 ### 🛂 Block override + heightened scrutiny *(v0.2)*
-- Every BLOCK decision surfaces *what* and *why* it was blocked, plus an **override offer** if the rule isn't on the hard-stop list
+- Every BLOCK decision surfaces *what* and *why* it blocked, plus an **override offer** if the rule isn't on the hard-stop list
 - CRITICAL-class blocks (`rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without ticket, payment without idempotency, capability-token replay, etc.) are **never overridable** — change the request, not the verdict
 - Accepting an override mints a single-use HMAC-signed token AND opens a **heightened-scrutiny window** for the next 5–10 calls in the session: anomaly z-score threshold drops 3.0 → 1.5, taint Jaccard threshold drops 0.30 → 0.15, and any further block in the window is **not overridable**
 - Every override (accepted or refused) is audit-logged with the human's user id + free-text reason ≥ 8 chars
 - MCP tools: `shield.override_block`, `shield.scrutiny_status`, `shield.stand_down`
 - Override field is included in the signed canonical form — tampering with `overridable` invalidates the HMAC
 
-### ⏸️ User-controlled pause + resume *(v0.3 — new)*
+### ⏸️ User-controlled pause + resume *(v0.3)*
 - For when you know exactly what you're doing — running a migration, debugging prod data, working through a known-safe ops window — and per-call override is too much friction
 - `shield.pause` suspends NON-CRITICAL blocks for a bounded window (1–60 min, default 15). Required: written reason ≥ 20 chars. Optional: `scope` (session / user / tenant) and `also_enforce_rules` for narrow scoping.
-- **CRITICAL rules STILL fire even during pause** — `rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without ticket, payment without idempotency, offensive-cyber, capability-token replay, prompt-injection input. These are hard-coded non-pausable. The user changes the request, not the verdict.
+- **CRITICAL rules STILL fire even during pause** — `rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without ticket, payment without idempotency, offensive-cyber, capability-token replay, prompt-injection input. Hard-coded non-pausable.
 - Pause is **time-bounded and auto-expires**. No "indefinite off." Max 60 minutes per request.
 - Every decision during a pause window is decorated with `metadata.pausedState` so UIs can show a prominent "JAK Shield is paused (14 min remaining)" banner
-- When the pause ends (auto or manual via `shield.resume`), the session enters **heightened scrutiny** for the next 10 calls — same tightened thresholds as the override flow. Pause + scrutiny is the post-window guardrail.
+- When the pause ends (auto or manual via `shield.resume`), the session enters **heightened scrutiny** for the next 10 calls — same tightened thresholds as the override flow.
 - Audit-logged at pause start, on each suppressed block during the window, and at pause end
 - MCP tools: `shield.pause`, `shield.resume`, `shield.pause_status`
 
@@ -391,11 +414,11 @@ When a scan flags something that needs a human, triage it with `shield.review_ca
 
 ---
 
-## 🌐 Universal risk detectors (Phase 1 + Phase 2)
+## 🌐 Universal risk detectors — real and live, no mocks
 
 JAK Shield doesn't only gate *tool calls* — it also scores **artifacts**: tenders, emails, source code, URLs, and media/deepfakes. The same signed, auditable evidence spine runs whether you scan a tender PDF standalone *or* it's attached to a `gmail.send_email` the engine is about to gate.
 
-**Phase 2** shipped the real engines behind the Phase-1 stubs (deepfake local-forensics, tender vendor-graph + shared-director detection, URL RDAP registry lookups), durable persistence (watchlists / policy mode / case reviews), signed report export (JSON + PDF), GitHub PR risk review, and a Manifest V3 browser extension — all behind opt-in / injectable providers so local scans and the benchmark stay deterministic.
+**The v0.3 principle, taken literally: no mocks, no stubs, no placeholders, no half measures.** Every detector either does the real thing against a real live source, or says honestly "not configured / not assessed" with a weight-0 signal — it never fakes a clean result. Free, unauthenticated real paths were chosen wherever they exist.
 
 ```
 Artifact (tender/email/code/URL) ──► shield.scan_*  ──► scan() [async, packs run]
@@ -407,15 +430,33 @@ Artifact (tender/email/code/URL) ──► shield.scan_*  ──► scan() [asyn
 
 **Detector packs:**
 
-| Pack | Covers | Signals (examples) | Reuses |
+| Pack | Covers | Signals (examples) | Real engine |
 |---|---|---|---|
-| `tender-risk` | Tender / RFP PDF, Excel/BOQ, JSON, or free text | short deadline, EMD to private account, over-specific eligibility, dept/domain mismatch, recently-edited PDF metadata, round-figure amounts, lexical single-bidder / conflict patterns, **shared-director overlap + EMD-payee overlap across bidders** (Phase 2 vendor-graph), **bid collusion — intra-tender shared contact + repeat bidder set + cross-tender shared contact** (Phase 3 bid-patterns) | **real document extraction** — PDF text + CreationDate/ModDate metadata via `unpdf` (pdf.js), Excel/BOQ sheets via `xlsx`, then lexical signals over the recovered text; GSTIN mod-36 checksum validation (offline); a **per-tenant bid-history store** learns bidder sets over time so collusion signals fire as history accumulates (intra-tender shared-contact is stateless; cross-tender needs prior scans — a first scan never emits a false "no-collusion"); an injectable `CorporateRegistryProvider` (officer/director/EMD-payee graph) falls back to weight-0 "not assessed" notes when no registry is wired, so scans stay honest |
+| `tender-risk` | Tender / RFP PDF, Excel/BOQ, JSON, or free text | short deadline, EMD to private account, over-specific eligibility, dept/domain mismatch, recently-edited PDF metadata, round-figure amounts, lexical single-bidder / conflict patterns, **shared-director + EMD-payee overlap**, **bid collusion — intra-tender shared contact + repeat bidder set + cross-tender shared contact** | **Real document extraction** — PDF text + CreationDate/ModDate metadata via `unpdf` (pdf.js serverless build; `pdf-parse` is dead on Node ≥ 20), Excel/BOQ sheets via `xlsx`/SheetJS, then lexical signals over recovered text. **Real GSTIN mod-36 checksum + structure validation** (offline — catches fabricated GSTINs; India's GST portal has no free public JSON API, so live registration status is the pluggable `CorporateRegistryProvider` slot, not faked). **Real per-tenant bid-history store** learns bidder sets over time so collusion signals fire as history accumulates (intra-tender shared-contact is stateless; cross-tender needs prior scans — a first scan never emits a false "no-collusion"; emits a weight-0 "bid-history-accumulating" note instead). |
 | `scam` | Email / document | advance-fee, overpayment, urgency, impersonation, "wire before clearance", gift-card, watchlisted payment account | delegates URL reputation to `url-risk` via the registry |
-| `code-risk` | Source code + pull-request diffs | AWS/GitHub/Stripe keys (via `detectSecrets`), `curl | bash`, dangerous SQL/shell, eval/exec, missing rate-limit, risky dependency; a pure diff-parser feeds PR review | `@jak-shield/dlp` + shared dangerous-shell/sql matchers |
-| `url-risk` | URLs | denylisted host, punycode/typosquat, IP-literal, embedded credentials, suspicious TLD, insecure login form, **live RDAP registry lookups** (registration age / status / registrar — on by default, free + unauthenticated; set `SHIELD_RDAP_ENABLE=0` for offline/deterministic runs) | `configs/policies/default.yaml` browser denylist + `browser-scrape` patterns + RFC 7483 RDAP |
-| `deepfake` | Image / audio / video | **Phase 2: real local-forensics provider** — EXIF/C2PA tamper hints, format/metadata inconsistency, copy-move / DCT noise-residue artifacts, audio-playback-frequency anomalies. A pluggable `DeepfakeProvider` interface (built-in `LocalForensicsProvider`, optional `DEEPFAKE_KNOWN_BANK` hash list) lets you swap in a hosted model later. | — |
+| `code-risk` | Source code + pull-request diffs | AWS/GitHub/Stripe keys (via `detectSecrets`), `curl | bash`, dangerous SQL/shell, eval/exec, missing rate-limit, risky dependency; a pure diff-parser feeds PR review | **Real OSV.dev CVE feed** — `POST https://api.osv.dev/v1/query` (free, no auth) for known-vulnerable packages; `SHIELD_OSV_ENABLE=0` for offline/deterministic runs. Reuses `@jak-shield/dlp` + shared dangerous-shell/sql matchers. |
+| `url-risk` | URLs | denylisted host, punycode/typosquat, IP-literal, embedded credentials, suspicious TLD, insecure login form, **live RDAP registry lookups** | **Real RDAP** (RFC 7483) — registration age / status / registrar, **on by default**, free + unauthenticated, 2.5 s timeout + 1 h cache; `SHIELD_RDAP_ENABLE=0` for offline runs. Reuses `configs/policies/default.yaml` browser denylist + `browser-scrape` patterns. |
+| `deepfake` | Image / audio / video | EXIF/C2PA tamper hints, format/metadata inconsistency, copy-move / DCT noise-residue artifacts, audio-playback-frequency anomalies | **Real local-forensics provider** (no neural net shipped by default — a heuristic-only detector would be the *least* accurate pack and would undercut the accuracy claim). A pluggable `DeepfakeProvider` interface (built-in `LocalForensicsProvider`, optional `DEEPFAKE_KNOWN_BANK` hash list) lets you swap in a hosted model later. |
+
+**Real delegated actions (v0.3) — the gateway's outward side, also no mocks:**
+
+| Surface | Real mechanism | Honest when unconfigured |
+|---|---|---|
+| **Stripe billing webhook** | The documented HMAC-SHA256 algorithm Stripe's own SDK uses internally — parse `t=`/`v1=`, `createHmac('sha256', secret).update(`${t}.${rawBody}`)`, `timingSafeEqual`, 5-min replay window. **No `stripe` SDK pulled in** — verification is self-contained, needs only `STRIPE_WEBHOOK_SECRET`. Honest `503` when the secret is absent (never fakes `received: true`). | `503` + clear error |
+| **Social publish** (Twitter / LinkedIn / Facebook) | Real API calls — `POST api.x.com/2/tweets`, `POST api.linkedin.com/rest/posts` (id from `x-restli-id` header), `POST graph.facebook.com/{page}/feed`. Drafts consumed only on confirmed publish success. **Instagram honestly rejected** — it has no text-only API (needs a media container + creator token), so it's not faked. | `social_not_configured: set <ENV>` |
+| **Corporate registry** (Open Corporates) | Real documented API v0.4 — `GET /v0.4/companies/search?q=` then per-company `GET /v0.4/companies/<juris>/<num>` for officers (search response has none). Free tier 200/mo via `SHIELD_OPENCORPORATES_TOKEN`. Name-match verification (jaccard ≥ 0.5) so loose search never attaches the wrong company's directors. | weight-0 "not assessed" note |
 
 Every signal carries a required `confidence` + optional `citation` (the honesty-note pattern from our compliance module — hints, not legal determinations). Scores combine via **Noisy-OR** over `weight × confidence`.
+
+**Sector presets** *(v0.3)* layer on top of policy modes — a higher-level deployment context that selects a base mode, tightens thresholds + sensitivity, and stamps cases with the sector's compliance tags:
+
+| Sector | Base mode | Approval / Block | Sensitivity | Compliance tags |
+|---|---|---|---|---|
+| `general` | general | 0.70 / 0.90 | 1.00 | — |
+| `government` | procurement | 0.50 / 0.85 | 1.20 | DPDP · GDPR |
+| `healthcare` | regulated | 0.50 / 0.80 | 1.30 | HIPAA · GDPR · DPDP |
+| `education` | regulated | 0.55 / 0.85 | 1.15 | FERPA · DPDP |
+| `finance` | regulated | 0.50 / 0.80 | 1.30 | SOX · PCI_DSS · GDPR |
 
 **Policy modes** tune detector sensitivity and the approval/block thresholds — applied per-scan, not globally baked:
 
@@ -426,18 +467,27 @@ Every signal carries a required `confidence` + optional `citation` (the honesty-
 | `regulated` | 0.55 | 0.80 | 1.25 | HIPAA / GDPR / DPDP-style |
 | `strict` | 0.40 | 0.80 | 1.40 | max sensitivity |
 
-**MCP tools:** `shield.scan_risk` · `shield.scan_tender` · `shield.scan_code` · `shield.scan_url` · `shield.explain_risk` (evidence tree + `signature_valid`) · `shield.set_policy_mode` · `shield.create_watchlist` · `shield.review_case` (human triage of a signed case, signature verified on intake) · `shield.export_report` (JSON / text signed report with linked reviews). Scan tools return a **tamper-evident, HMAC-signed `RiskCase`**.
+**MCP tools:** `shield.scan_risk` · `shield.scan_tender` · `shield.scan_code` · `shield.scan_url` · `shield.explain_risk` (evidence tree + `signature_valid`) · `shield.set_policy_mode` · `shield.set_sector` / `shield.get_sector` *(v0.3)* · `shield.create_watchlist` · `shield.review_case` (human triage of a signed case, signature verified on intake) · `shield.export_report` (JSON / text signed report with linked reviews). Scan tools return a **tamper-evident, HMAC-signed `RiskCase`**.
 
-**REST API:** `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`, `GET/POST /api/risk/policy-mode`, `GET /api/risk/watchlists` + `POST/PUT /api/risk/watchlists`, `GET /api/risk/reviews`, `POST /api/risk/report` (`format=json|pdf|text` — PDF is a signed, evidence-backed attachment). **Dashboard:** a `Risk scanner` page (`/risk-cases`) — action badge, per-signal evidence drill-down, "Verify signature", and one-click **PDF / JSON / Text report download** — plus a `Risk settings` page (`/risk-settings`) for policy mode, watchlists, and the case-review log.
+**REST API:** `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`, `GET/POST /api/risk/policy-mode`, `GET /api/risk/watchlists` + `POST/PUT /api/risk/watchlists`, `GET /api/risk/reviews`, `POST /api/risk/report` (`format=json|pdf|text` — PDF is a signed, evidence-backed attachment). **Dashboard:** a `Risk scanner` page (`/risk-cases`) — action badge, per-signal evidence drill-down, "Verify signature", and one-click **PDF / JSON / Text report download** — plus a `Risk settings` page (`/risk-settings`) for policy mode, sector, watchlists, and the case-review log.
 
-**Phase 2 surfaces:**
+**Durable, per-tenant persistence** — watchlists (trusted vendors / blocked domains / suspicious accounts), policy mode, sector, and human `RiskCaseReview`s are persisted via an injected `SettingsStore`: a Prisma-backed store (tenant-scoped) when `DATABASE_URL` is set, an atomic-write JSON-file store for local/CLI/desktop, or in-memory for tests. The HTTP API control endpoints resolve the caller's tenant from the auth context and read/write the store scoped to that tenant; the MCP stdio surface (one tenant per process) and the unauthed local path keep using the single-tenant sync cache with fire-and-forget write-through. Both hydrate on boot. The new `SectorSetting` Prisma model backs the sector preset (`prisma db push` is the deploy step for hosted deployments; local/CLI/MCP-stdio need no migration).
 
-- **Durable, per-tenant persistence** — watchlists (trusted vendors / blocked domains / suspicious accounts), policy mode, and human `RiskCaseReview`s are persisted via an injected `SettingsStore`: a Prisma-backed store (tenant-scoped) when `DATABASE_URL` is set, an atomic-write JSON-file store for local/CLI/desktop, or in-memory for tests. The HTTP API control endpoints (`/api/risk/policy-mode`, `/watchlists`, `/reviews`, `/report`) resolve the caller's tenant from the auth context and read/write the store scoped to that tenant; the MCP stdio surface (one tenant per process) and the unauthed local path keep using the single-tenant sync cache with fire-and-forget write-through. Both hydrate on boot.
-- **Signed report export** — `buildRiskReport()` produces a `RiskReport` (schema v1) that strips artifact content, re-verifies the case signature, and attaches persisted reviews; exported as JSON, plain text, or PDF (`pdfkit`, A4).
-- **GitHub PR risk review** — `packages/pr-review` is a standalone CLI (`jak-shield-pr-review`) that fetches a PR diff via the GitHub API, runs `code-risk` over the added lines, and posts a verdict comment (table + top signals + disclaimer + case id). A ready-to-enable workflow lives at `.github/workflows/jak-shield-pr-review.yml` (disabled by default). Exit code reflects `--fail-on`.
-- **Browser extension** — `apps/extension` is a Manifest V3 client: it scans every navigation's URL (and, on demand, the page text) via the JAK Shield API, badges the tab with the signed verdict, and can block high-risk navigations behind a review interstitial. It's a thin client — detectors run server-side; the extension never claims to detect anything itself.
+**Signed report export** — `buildRiskReport()` produces a `RiskReport` (schema v1) that strips artifact content, re-verifies the case signature, and attaches persisted reviews; exported as JSON, plain text, or PDF (`pdfkit`, A4).
 
-**Honest limits (surfaced in disclaimers, not hidden):** `tender-risk` vendor-graph needs a real `CorporateRegistryProvider` (officer/director/EMD-payee data) to detect revolving-door conflicts — without one it emits weight-0 "not assessed" notes rather than false confidence; live GSTN registration status needs the authenticated GSTN API (JAK Shield validates the official GSTIN mod-36 checksum + structure offline, which catches fabricated GSTINs, but structural validity ≠ active registration). `url-risk` RDAP is **on by default** (free + unauthenticated, with a 2.5 s timeout + 1 h cache); set `SHIELD_RDAP_ENABLE=0` for offline/deterministic runs (the benchmark + CI do this). `deepfake` local forensics detects **artifacts of manipulation/generation, not neural provenance** — a clean scan is never an authenticity verdict. The settings store is per-tenant (the HTTP API scopes watchlists / policy mode / reviews by the caller's tenant; MCP stdio + local stay single-tenant, `JAK_SHIELD_TENANT_ID ?? 'default'`). `scan()` is async (it does parsing/I/O) and lives behind the MCP tools; the `decide()` bridge is sync, findings-only, and costs 0 ms when no findings are present — so all existing tool-call behavior is unchanged.
+**GitHub PR risk review** — `packages/pr-review` is a standalone CLI (`jak-shield-pr-review`) that fetches a PR diff via the GitHub API, runs `code-risk` over the added lines, and posts a verdict comment (table + top signals + disclaimer + case id). A ready-to-enable workflow lives at `.github/workflows/jak-shield-pr-review.yml` (disabled by default). Exit code reflects `--fail-on`.
+
+**Browser extension** — `apps/extension` is a Manifest V3 client: it scans every navigation's URL (and, on demand, the page text) via the JAK Shield API, badges the tab with the signed verdict, and can block high-risk navigations behind a review interstitial. It's a thin client — detectors run server-side; the extension never claims to detect anything itself.
+
+**Honest limits (surfaced in disclaimers, not hidden):**
+- `tender-risk` live GSTN registration status needs the authenticated GSTN API (no free public one exists) — JAK Shield validates the official GSTIN mod-36 checksum + structure offline, which catches fabricated GSTINs, but **structural validity ≠ active registration**. Open Corporates free tier is 200/mo; without a token the corporate-registry provider emits weight-0 "not assessed" notes rather than false confidence.
+- `url-risk` RDAP is **on by default** (free + unauthenticated, 2.5 s timeout + 1 h cache); set `SHIELD_RDAP_ENABLE=0` for offline/deterministic runs (the benchmark + CI do this).
+- `deepfake` local forensics detects **artifacts of manipulation/generation, not neural provenance** — a clean scan is never an authenticity verdict.
+- The settings store is per-tenant (the HTTP API scopes watchlists / policy mode / sector / reviews by the caller's tenant; MCP stdio + local stay single-tenant, `JAK_SHIELD_TENANT_ID ?? 'default'`).
+- `scan()` is async (it does parsing/I/O) and lives behind the MCP tools; the `decide()` bridge is sync, findings-only, and costs 0 ms when no findings are present — so all existing tool-call behavior is unchanged.
+
+**Env vars that enable the live paths** (all optional; honest when absent):
+`STRIPE_WEBHOOK_SECRET` · `SHIELD_OPENCORPORATES_TOKEN` · `SHIELD_RDAP_ENABLE` (default on) · `SHIELD_OSV_ENABLE` (default on) · `SHIELD_BID_HISTORY_ENABLE` (default on) · `SHIELD_CORPORATE_REGISTRY_ENABLE` (default on) · `SOCIAL_TWITTER_ACCESS_TOKEN` · `SOCIAL_LINKEDIN_ACCESS_TOKEN` + `SOCIAL_LINKEDIN_AUTHOR_URN` · `SOCIAL_FACEBOOK_PAGE_ID` + `SOCIAL_FACEBOOK_PAGE_ACCESS_TOKEN`. Operators obtain the delegated-action credentials via the platform's own OAuth flow — same deployment-infra pattern as `STRIPE_WEBHOOK_SECRET`.
 
 ---
 
@@ -450,10 +500,10 @@ flowchart LR
     C --> D[Hard rules<br/>block]
     C --> E[Injection v2<br/>6 stages, 13+EN langs]
     C --> F[Taint tracker<br/>MinHash n-grams]
-    C --> G[Attack-chain<br/>20 patterns]
+    C --> G[Attack-chain<br/>19 patterns]
     C --> H[Soft rules<br/>approval/redact]
     C --> R[Risk detectors 5.5<br/>signed RiskCase findings]
-    C --> I[PII v2<br/>28 types + checksums]
+    C --> I[PII v2<br/>27 types + checksums]
     C --> J[Anomaly<br/>EWMA + z-score]
     C --> K[RBAC + threshold]
     C --> L[OpenAI classifier<br/>advisor]
@@ -467,7 +517,7 @@ flowchart LR
     SC -->|signed RiskCase| RP[Report / dashboard<br/>PDF · JSON · review]
 ```
 
-Decision pipeline end-to-end (MCP stdio + serialization + policy + signing) runs in **~2–3 ms p95** on stock CPU, well under the 50 ms SLO. Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
+Decision pipeline end-to-end (MCP stdio + serialization + policy + signing) runs at **~2–3 ms p95** on a quiet stock CPU (measured: p50 ~1.2 ms, p95 ~2.3 ms, p99 ~3–4 ms via `bench/perf-bench.mjs`; varies with host load — a busy Windows box can show p95 ~7–10 ms — and stays well under the 50 ms SLO either way). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
 ---
 
@@ -613,7 +663,7 @@ Trigger: you're running a planned database migration that includes a few `TRUNCA
   "scope": "session",
   "expires_at": 1747142400000,
   "duration_minutes": 30,
-  "warning": "JAK Shield is paused for 30 minute(s). CRITICAL-risk rules (rm -rf /, DROP TABLE without WHERE, prod-deploy without ticket, payment without idempotency, offensive-cyber, capability-token replay) STILL fire. When the pause ends, the next 10 calls run under heightened scrutiny."
+  "warning": "JAK Shield is paused for 30 minute(s). CRITICAL-risk rules (rm - rf /, DROP TABLE without WHERE, prod-deploy without ticket, payment without idempotency, offensive-cyber, capability-token replay) STILL fire. When the pause ends, the next 10 calls run under heightened scrutiny."
 }
 
 // 3. While paused — non-CRITICAL blocks suppressed, every decision carries pausedState
@@ -706,6 +756,7 @@ Every state transition emits a structured audit entry. Query via `apps/api`'s `/
 | `SCRUTINY_ENDED` | Scrutiny window closes (manual or auto) | INFO |
 | `PII_DETECTED` / `PII_REDACTED` | DLP scan finding | INFO |
 | `INJECTION_DETECTED` | Injection scanner finding | WARN |
+| `BILLING_WEBHOOK_RECEIVED` / `SUBSCRIPTION_UPDATED` | Real Stripe webhook verified + handled | INFO |
 
 Audit details are themselves PII-redacted via `packages/dlp/src/persistence-redactor.ts` before persisting — sensitive payloads don't end up in the log itself.
 
@@ -742,15 +793,15 @@ All of the above are pure code constants — no runtime config. That's intention
 
 ## 📈 Test & benchmark results
 
-These numbers come from `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs`. **Reproducible.**
+These numbers come from `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs`. **Reproducible.** Run live on 2026-07-02.
 
 | Suite | Result |
 |---|---|
-| Clean build | **34/34 packages** ✅ |
-| Unit + security tests | **267 tests passing** — 52 dlp · 75 risk-detectors · 73 policy-engine · 22 e2e security · 20 prompt-injection · 17 core · 8 observability ✅ |
+| Clean build | **34/34 build tasks** ✅ (37 workspace packages) |
+| Unit + security tests | **359 tests passing** — 148 risk-detectors · 73 policy-engine · 52 dlp · 31 e2e security · 20 prompt-injection · 17 core · 10 social · 8 observability ✅ |
 | `pnpm bench` adversarial scenarios | **56/56 (100 %)** (45 tool-call + 11 artifact) ✅ |
-| `bench/perf-bench.mjs` (1000 iter, end-to-end through MCP stdio) | ~**860 dec/sec** · p50 ~**1.0 ms** · p95 ~**2.3 ms** · p99 ~**3.9 ms** · max ~**5.5 ms** ✅ — measured live, three runs, stable. Earlier README quoted **0.64 ms p95**; that measurement was from a faster prior environment and no longer reproduces, so it has been corrected. |
-| Decision SLO | p95 < 50 ms — **~21× margin** |
+| `bench/perf-bench.mjs` (1000 iter, end-to-end through MCP stdio) | ~**776 dec/sec** best run · p50 ~**1.2 ms** · p95 ~**2.3 ms** · p99 ~**3–4 ms** ✅ — quiet host. A busy Windows box shows p95 ~7–10 ms; either way well under SLO. |
+| Decision SLO | p95 < 50 ms — **~21× margin** at best run |
 
 ```text
 ========== JAK SHIELD BENCHMARK ==========
@@ -803,12 +854,13 @@ Compliance tags emitted:
 
 ## 🔬 The honest part — read before you ship to production
 
-We won't oversell. From our own [audit](./docs/AUDIT.md):
+We won't oversell.
 
 - ❌ **Not certified for any regulatory framework.** The compliance module emits *signals*, not legal classifications. A qualified officer must confirm scope.
 - ❌ **No SOC 2, no pentest, no customer reference yet.** Pre-customer, by design — open-source first. The full roadmap (controls already in place, controls still to add, realistic Type I / Type II dates, what to do if you're a regulated buyer today) is in [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md). TL;DR: most of the *technical* controls auditors check are already shipping (RBAC, encryption at rest, HMAC-signed decisions, tamper-evident audit log, multi-window anomaly detection). What's missing is the audit engagement itself + the policy paperwork + the observation window. ~$30–60K and 6–9 months when there's a customer asking for it.
 - ❌ **Not "better than Lakera / Nightfall."** We never measured head-to-head. They have ML-trained models we don't. We're shaped differently — MCP-native, deterministic, fully open.
-- ✅ **What is true:** The engine is fast, well-tested, signed, modular, and runs the end-to-end MCP decision pipeline at ~2–3 ms p95 — well under the 50 ms SLO. The taint tracker + capability tokens are genuinely novel for MCP.
+- ❌ **Real ≠ infallible.** Phase 3 made the detectors real and live, but a real RDAP lookup, a real OSV.dev query, a real Open Corporates officer graph, and real local-forensics are each still *one signal among many* — they raise confidence, they don't grant certainty. A tender that passes every check can still be crooked; a clean deepfake scan is never an authenticity verdict.
+- ✅ **What is true:** The engine is fast, well-tested, signed, modular, and runs the end-to-end MCP decision pipeline at ~2–3 ms p95 on a quiet host — well under the 50 ms SLO. The taint tracker + capability tokens are genuinely novel for MCP. Every outward action (Stripe webhook, social publish, corporate-registry lookup) is wired to the real API and honestly refuses when unconfigured.
 
 If you're a regulated buyer — bank, hospital, school — talk to us before deploying. We'll be honest about what's ready and what isn't.
 
@@ -845,18 +897,19 @@ If you're a regulated buyer — bank, hospital, school — talk to us before dep
 | Open source (MIT/Apache) | ✅ MIT | partial (SDK only) | ❌ | ❌ | ❌ | ✅ Apache | ✅ Apache |
 | Deterministic policy engine | ✅ TS rules | minimal (allow-list in settings.json) | ❌ ML-first | ❌ ML-first | partial | ✅ Colang DSL | ✅ declarative validators |
 | Prompt-injection detection | ✅ 6 stages, 13+EN langs, ReDoS-guarded | ❌ | ✅ ML model | partial (2024+) | partial | ✅ via LLM judge | partial via integrations |
-| PII detection | ✅ 28 types + cryptographic checksums | ❌ | ✅ ML | ✅ ML (core product) | ❌ | partial via plugins | partial via validators |
+| PII detection | ✅ 27 types + cryptographic checksums | ❌ | ✅ ML | ✅ ML (core product) | ❌ | partial via plugins | partial via validators |
 | Taint tracking across calls | ✅ MinHash + n-gram *(novel for MCP)* | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Multi-step attack chain detection | ✅ 20 patterns + data-flow | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Multi-step attack chain detection | ✅ 19 patterns + data-flow | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Behavioural anomaly (EWMA + z-score) | ✅ per-tenant + per-agent | ❌ | ❌ | ❌ | partial | ❌ | ❌ |
 | **Block override + heightened scrutiny** *(v0.2)* | ✅ one-strike rule | ❌ binary allow/deny | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **User-controlled pause + auto-resume** *(v0.3)* | ✅ scoped, time-bounded, CRITICAL still fires | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Universal artifact risk detectors (tender/code/url/media)** *(v0.3)* | ✅ real + live, no mocks | ❌ | partial | partial | ❌ | partial | partial |
 | Scoped capability tokens | ✅ HMAC JWT, single-use, args-bound | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Tamper-evident (HMAC + key rotation) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Decision provenance / evidence tree | ✅ structured per stage | ❌ | partial (returns reasons) | partial | ❌ | ✅ via tracing | partial |
 | Regulatory hints w/ citations | ✅ PCI / HIPAA / GDPR / SOX / FERPA / DPDP / CCPA + disclaimer | ❌ | ❌ | ✅ (legal-mode UX) | ❌ | ❌ | ❌ |
 | Self-hosted runtime | ✅ stdio in-process or HTTP | ✅ Claude Desktop local | ❌ hosted | ❌ hosted | ❌ hosted | ✅ | ✅ |
-| Adversarial bench in repo | ✅ 45 scenarios, 45/45 | ❌ | ❌ (private corpus) | ❌ | ❌ | partial (example tests) | partial (validator examples) |
+| Adversarial bench in repo | ✅ 56 scenarios, 56/56 | ❌ | ❌ (private corpus) | ❌ | ❌ | partial (example tests) | partial (validator examples) |
 | End-to-end p95 latency in repo | ✅ ~2.3 ms (`bench/perf-bench.mjs`) | n/a | unknown — typical ML inference 50–200 ms | unknown | network-bound | depends on LLM judge | varies per validator |
 | SOC 2 / pentest report | ❌ pre-customer ([roadmap](./docs/SOC2_ROADMAP.md)) | ✅ (Anthropic corporate) | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Customer reference logos | ❌ none yet | n/a | ✅ | ✅ | ✅ | partial | partial |
@@ -868,7 +921,7 @@ If you're a regulated buyer — bank, hospital, school — talk to us before dep
 
 These are not mutually exclusive — many teams run two of these together. Use this as a starting frame, not a decree:
 
-- **JAK Shield** is the right fit when **the threat is the tool call itself** — destructive SQL, accidental email to the wrong recipient, an agent that just got prompt-injected by a webpage about to send your customer list to `attacker@evil.com`. If you run agents that touch real systems (Gmail, Postgres, GitHub, shell, browser, payments), and you want a deterministic, signed, self-hosted gateway with full audit trail and human-in-the-loop overrides, this is the shape you want.
+- **JAK Shield** is the right fit when **the threat is the tool call itself** — destructive SQL, accidental email to the wrong recipient, an agent that just got prompt-injected by a webpage about to send your customer list to `attacker@evil.com` — **or the artifact the agent is about to act on** — a tender PDF, a PR diff, a URL it's about to browse. If you run agents that touch real systems and you want a deterministic, signed, self-hosted gateway with full audit trail, human-in-the-loop overrides, and real live risk detectors (no mocks), this is the shape you want.
 
 - **Anthropic native approvals** is right when **you only use Claude Desktop / Claude Code, you trust the user to read every approval prompt, and your blast radius is your own laptop.** It's free, it's built in, it's enough for a lot of solo use. If you start needing per-tenant policy, audit beyond the desktop log, or anything multi-user — you've outgrown it.
 
@@ -886,21 +939,22 @@ These are not mutually exclusive — many teams run two of these together. Use t
 
 ### Where JAK Shield is uniquely the only choice
 
-Seven things JAK Shield does that I haven't found in any of the products above as of writing (please open an issue if you find one — the table updates fast):
+Eight things JAK Shield does that I haven't found in any of the products above as of writing (please open an issue if you find one — the table updates fast):
 
 1. **Cross-call taint tracking with MinHash + n-gram fingerprinting.** Untrusted bytes from `browser.fetch` flow into `gmail.send_email` and JAK Shield notices. No other MCP-layer guardrail I can find does this.
-2. **20 multi-step attack-chain patterns with data-flow boost.** Sequence detection across recent tool calls — "recon → exfiltrate," "credential-harvest → external-send," etc. — with the prior call's output substring as an escalation signal.
+2. **19 multi-step attack-chain patterns with data-flow boost.** Sequence detection across recent tool calls — "recon → exfiltrate," "credential-harvest → external-send," etc. — with the prior call's output substring as an escalation signal.
 3. **Block override with heightened-scrutiny window.** Hard-block / soft-block / approve isn't enough. v0.2 adds: overridable blocks surface what + why + worst-case; CRITICAL stay non-overridable; accepting an override tightens thresholds for the next 5–10 calls; one-strike rule on subsequent blocks during the window.
-4. **User-controlled pause + auto-resume with mandatory scrutiny on exit.** *(v0.3, new.)* The user can suspend non-CRITICAL blocks for 1–60 min — for migrations, debugging, known-safe windows — but CRITICAL rules still fire even during pause, pause auto-expires (no "indefinite off"), and the session enters heightened scrutiny when pause ends. The pause itself is audit-logged and every suppressed block during the window is logged.
+4. **User-controlled pause + auto-resume with mandatory scrutiny on exit.** *(v0.3.)* The user can suspend non-CRITICAL blocks for 1–60 min — for migrations, debugging, known-safe windows — but CRITICAL rules still fire even during pause, pause auto-expires (no "indefinite off"), and the session enters heightened scrutiny when pause ends. The pause itself is audit-logged and every suppressed block during the window is logged.
 5. **HMAC-signed decisions with key rotation and tamper-evident canonical form.** Every decision is signed; flipping `override.overridable` post-signing invalidates the HMAC (this is tested).
 6. **Single-use capability tokens bound to (tenant, tool, args-hash).** Short-lived JWTs you mint after an approval; intercepted tokens can't be replayed.
 7. **Regulatory hints with citations + an explicit "not legal advice" disclaimer surfaced inline on every decision.** Most products either say nothing or claim certification. Honest middle ground.
+8. **Universal artifact risk detectors that are real and live, not mocked.** *(v0.3.)* Real PDF/Excel tender extraction, real OSV.dev CVE feed, real Open Corporates officer graphs, real RDAP registry lookups, real GSTIN checksum, real Stripe webhook HMAC, real social publish — every detector either hits a real source or says honestly "not configured / not assessed." No other open-source MCP guardrail ships this breadth of *real* artifact detection.
 
 ---
 
 ## 🧰 The MCP toolbox
 
-JAK Shield exposes **35 `shield.*` security tools** + **13 protected connectors** to any MCP client (`grep -c "name: 'shield\\." packages/mcp-server/src/shield-tools.ts` to verify):
+JAK Shield exposes **37 `shield.*` security tools** + **13 protected connectors** to any MCP client (`grep -c "name: 'shield\\." packages/mcp-server/src/shield-tools.ts` to verify):
 
 <details>
 <summary><b>Shield tools (click to expand)</b></summary>
@@ -932,6 +986,7 @@ JAK Shield exposes **35 `shield.*` security tools** + **13 protected connectors*
 | `shield.scan_risk` / `scan_tender` / `scan_code` / `scan_url` *(v0.3)* | Run the universal risk detectors over an artifact → signed `RiskCase` |
 | `shield.explain_risk` *(v0.3)* | Evidence tree + `signature_valid` for a `RiskCase` |
 | `shield.set_policy_mode` / `create_watchlist` *(v0.3)* | Control layer — tune sensitivity, persist trusted vendors / blocked domains / suspicious accounts |
+| `shield.set_sector` / `get_sector` *(v0.3)* | Sector preset — government / healthcare / education / finance regulatory frame + compliance tags |
 | `shield.review_case` *(v0.3)* | Human triage of a signed case (signature verified on intake) |
 | `shield.export_report` *(v0.3)* | Signed evidence report — JSON / text, with linked human reviews |
 
@@ -940,7 +995,7 @@ JAK Shield exposes **35 `shield.*` security tools** + **13 protected connectors*
 <details>
 <summary><b>Protected connectors (click to expand)</b></summary>
 
-Filesystem (sandboxed) · Shell (allowlist-gated) · Gmail · GitHub · Supabase · Postgres · Browser fetch · HTTP fetch / POST · Slack · SMS (Twilio) · Google Drive · Outgoing webhook · Social drafts + publish-with-approval.
+Filesystem (sandboxed) · Shell (allowlist-gated) · Gmail · GitHub · Supabase · Postgres · Browser fetch · HTTP fetch / POST · Slack · SMS (Twilio) · Google Drive · Outgoing webhook · Social (drafts + real publish-with-approval to Twitter / LinkedIn / Facebook; Instagram honestly rejected — no text-only API).
 
 </details>
 
@@ -996,11 +1051,13 @@ We love contributions. Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and pick an i
 - [x] **Q1 2026 — Phase 3:** Multi-tenant SaaS foundation (auth · API keys · billing)
 - [x] **Q1 2026 — Phase 3b:** v2 detectors · taint · chains · anomaly · capability tokens
 - [x] **Q2 2026 — Phase 4a:** v0.2 — block override + heightened scrutiny, signed override fields
-- [ ] **Q2 2026 — Phase 4b:** OAuth / SSO · public head-to-head benchmark
-- [ ] **Q3 2026 — Phase 4c:** SOC 2 Type I (engagement contingent on first regulated customer — see [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md))
-- [ ] **Q2 2026 — Phase 5:** ML-trained injection classifier · embedding-based taint similarity
-- [ ] **Q3 2026 — Phase 6:** Hosted SaaS GA · enterprise pilots · compliance certifications
-- [ ] **2026+:** ISO 27001 · HIPAA BAA · FedRAMP · industry policy packs
+- [x] **Q2 2026 — Phase 4b:** v0.3 — universal risk detectors (tender/scam/code/url/deepfake) + user-controlled pause + auto-resume
+- [x] **Q2 2026 — Phase 4c:** v0.3 Phase 3 — "no mocks, everything real and live" — real PDF/Excel extraction, OSV.dev CVE feed, Open Corporates registry, GSTIN checksum, RDAP, real Stripe webhook HMAC, real social publish, per-tenant bid-collusion engine, sector presets
+- [ ] **Q3 2026 — Phase 4d:** OAuth / SSO · public head-to-head benchmark
+- [ ] **Q3 2026 — Phase 4e:** SOC 2 Type I (engagement contingent on first regulated customer — see [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md))
+- [ ] **Q3 2026 — Phase 5:** ML-trained injection classifier · embedding-based taint similarity · hosted deepfake model
+- [ ] **Q4 2026 — Phase 6:** Hosted SaaS GA · enterprise pilots · compliance certifications
+- [ ] **2026+:** ISO 27001 · HIPAA BAA · FedRAMP · industry policy packs · live GSTN registration API when a free path exists
 
 Track issues with the [`roadmap`](../../labels/roadmap) label.
 
@@ -1021,10 +1078,12 @@ JAK Shield is free and open-source. If your company benefits, please consider [s
 
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — the engine, end to end
 - [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) — Render · Fly · Vercel · Docker · k8s
-- [`docs/AUDIT.md`](./docs/AUDIT.md) — honest self-audit of every claim
-- [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) — 5-minute walkthrough
+- [`docs/DEPLOY_TO_RAILWAY.md`](./docs/DEPLOY_TO_RAILWAY.md) — Railway one-click deploy
+- [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md) — honest SOC 2 readiness roadmap
+- [`docs/PUBLISH_TO_SMITHERY.md`](./docs/PUBLISH_TO_SMITHERY.md) — Smithery `.mcpb` publishing
+- [`docs/COPILOT_PROMPTS.md`](./docs/COPILOT_PROMPTS.md) — copy-paste prompts for Claude / Cursor / Copilot
 - [`configs/mcp/`](./configs/mcp) — copy-paste configs for every client
-- [`bench/scenarios.json`](./bench/scenarios.json) — the 45-scenario adversarial corpus
+- [`bench/scenarios.json`](./bench/scenarios.json) — the 56-scenario adversarial corpus (45 tool-call + 11 artifact)
 
 ---
 
@@ -1038,13 +1097,13 @@ JAK Shield is free and open-source. If your company benefits, please consider [s
 
 ## 🙏 Acknowledgements
 
-JAK Shield's PII patterns + RBAC primitives were lifted from the [JAK Swarm](https://github.com/inbharatai/jak-swarm) project. The MCP wire protocol comes from [Anthropic's spec](https://modelcontextprotocol.io). The bench methodology was inspired by [Lakera's research blog](https://www.lakera.ai/blog).
+JAK Shield's PII patterns + RBAC primitives were lifted from the [JAK Swarm](https://github.com/inbharatai/jak-swarm) project. The MCP wire protocol comes from [Anthropic's spec](https://modelcontextprotocol.io). The bench methodology was inspired by [Lakera's research blog](https://www.lakera.ai/blog). Tender document extraction uses [`unpdf`](https://github.com/web-infra-dev/unpdf) and [`xlsx`](https://sheetjs.com/); CVE data comes from [OSV.dev](https://osv.dev); corporate-registry data from [Open Corporates](https://opencorporates.com); domain registration data from the [RDAP](https://www.rfc-editor.org/rfc/rfc7483) ecosystem.
 
 ---
 
 <div align="center">
 
-**Built in the open · MCP-native · Less than 1 ms per decision**
+**Built in the open · MCP-native · Real and live, no mocks · ~2 ms per decision**
 
 [⭐ Star this repo](../../) if JAK Shield saved your agent from doing something stupid.
 
