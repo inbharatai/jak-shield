@@ -21,11 +21,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@jak-shield/shared": "workspace:*",
     "@jak-shield/core": "workspace:*",
     "@jak-shield/dlp": "workspace:*",
+    "@jak-shield/shared": "workspace:*",
     "jpeg-js": "^0.4.4",
-    "pngjs": "^7.0.0"
+    "pngjs": "^7.0.0",
+    "unpdf": "^1.6.2",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
