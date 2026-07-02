@@ -279,26 +279,26 @@ Set via `shield.set_policy_mode` and `shield.set_sector` (v0.3). Both persist ac
 
 ```mermaid
 flowchart LR
-    A[AI Client<br/>Claude · OpenAI · Cursor · VS Code] -->|MCP stdio/HTTP| B[JAK Shield MCP Server]
-    B --> C{decide&#40;&#41;}
-    C --> D[Hard rules<br/>block]
-    C --> E[Injection v2<br/>6 stages, 13+EN langs]
-    C --> F[Taint tracker<br/>MinHash n-grams]
-    C --> G[Attack-chain<br/>19 patterns]
-    C --> H[Soft rules<br/>approval/redact]
-    C --> R[Risk detectors 5.5<br/>signed RiskCase findings]
-    C --> I[PII v2<br/>27 types + checksums]
-    C --> J[Anomaly<br/>EWMA + z-score]
-    C --> K[RBAC + threshold]
-    C --> L[OpenAI classifier<br/>advisor]
-    C --> M[HMAC sign]
-    M --> N[Connector<br/>Gmail · GitHub · SQL · Shell · …]
-    M --> O[Approval queue]
-    M --> P[Audit log]
-    M --> Q[Prometheus]
-    AR[Artifact<br/>tender · code · url · media] -->|shield.scan_*| SC[scan&#40;&#41;<br/>async, packs run]
-    SC -->|RiskFinding[]| R
-    SC -->|signed RiskCase| RP[Report / dashboard<br/>PDF · JSON · review]
+    A["AI Client<br/>Claude · OpenAI · Cursor · VS Code"] -->|"MCP stdio/HTTP"| B["JAK Shield MCP Server"]
+    B --> C{"decide()"}
+    C --> D["Hard rules<br/>block"]
+    C --> E["Injection v2<br/>6 stages, 13+EN langs"]
+    C --> F["Taint tracker<br/>MinHash n-grams"]
+    C --> G["Attack-chain<br/>19 patterns"]
+    C --> H["Soft rules<br/>approval/redact"]
+    C --> R["Risk detectors 5.5<br/>signed RiskCase findings"]
+    C --> I["PII v2<br/>27 types + checksums"]
+    C --> J["Anomaly<br/>EWMA + z-score"]
+    C --> K["RBAC + threshold"]
+    C --> L["OpenAI classifier<br/>advisor"]
+    C --> M["HMAC sign"]
+    M --> N["Connector<br/>Gmail · GitHub · SQL · Shell · …"]
+    M --> O["Approval queue"]
+    M --> P["Audit log"]
+    M --> Q["Prometheus"]
+    AR["Artifact<br/>tender · code · url · media"] -->|"shield.scan_*"| SC["scan()<br/>async, packs run"]
+    SC -->|"RiskFinding[]"| R
+    SC -->|"signed RiskCase"| RP["Report / dashboard<br/>PDF · JSON · review"]
 ```
 
 **Latency:** end-to-end MCP stdio + serialization + policy + signing runs at **~2–3 ms p95** on a quiet stock CPU (measured: p50 ~1.2 ms, p95 ~2.3 ms, p99 ~3–4 ms via `bench/perf-bench.mjs`; varies with host load — a busy Windows box shows p95 ~7–10 ms — and stays well under the 50 ms SLO either way). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
