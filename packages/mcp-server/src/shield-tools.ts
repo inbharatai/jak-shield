@@ -37,6 +37,8 @@ import {
   POLICY_MODES,
   getRdapProvider,
   rdapEnabled,
+  getCorporateRegistryProvider,
+  corporateRegistryEnabled,
   getSettingsStore,
   flushSettings,
   buildRiskReport,
@@ -714,6 +716,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
+        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
       });
       return riskCase;
     },
@@ -731,6 +734,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
+        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
       });
       return riskCase;
     },
@@ -748,6 +752,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
+        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
       });
       return riskCase;
     },
@@ -765,6 +770,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
+        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
       });
       return riskCase;
     },
@@ -781,6 +787,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         policyMode: getCurrentPolicyMode(),
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
+        corporateRegistry: corporateRegistryEnabled() ? getCorporateRegistryProvider() : undefined,
       });
       return {
         case_id: riskCase.caseId,

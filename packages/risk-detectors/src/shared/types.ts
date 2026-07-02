@@ -147,9 +147,10 @@ export interface RegistryProvider {
 }
 
 /**
- * A resolved corporate-registry record (MCA / GST / sanctions / corporate
- * ownership). `available: false` means the registry was not configured or had
- * no data — detectors record this honestly rather than inferring "no conflict".
+ * A resolved corporate-registry record (Open Corporates / MCA / GST / sanctions
+ * / corporate ownership). `available: false` means the registry was not
+ * configured or had no data — detectors record this honestly rather than
+ * inferring "no conflict".
  */
 export interface CorporateRecord {
   name: string;
@@ -157,6 +158,11 @@ export interface CorporateRecord {
   directors?: string[];
   gstin?: string;
   cin?: string;
+  /** Official company number at the registry (e.g. Open Corporates
+   *  company_number, UK CRN, US state ID). Distinct from India's CIN. */
+  companyNumber?: string;
+  /** Registry jurisdiction code (e.g. `gb`, `us_de`, `in`). */
+  jurisdiction?: string;
   status?: string;
   source?: string;
   error?: string;
@@ -164,10 +170,12 @@ export interface CorporateRecord {
 
 /**
  * Pluggable corporate-registry provider — resolves a vendor/company name to a
- * `CorporateRecord` (directors, GSTIN/CIN, status). The built-in stub returns
- * `available: false` because India's GST/MCA registries need authenticated API
- * access (Phase 3). A deployment with credentials registers a real provider the
- * same way. Injected via `ScanOptions.corporateRegistry`.
+ * `CorporateRecord` (directors, company number, status). The built-in
+ * `createOpenCorporatesProvider` is the real, documented free-tier integration
+ * (token via `SHIELD_OPENCORPORATES_TOKEN`); India's GST/MCA registries still
+ * need authenticated access and can be swapped in the same way. When no
+ * provider is configured, tender-risk honestly marks director linkage NOT
+ * assessed. Injected via `ScanOptions.corporateRegistry`.
  */
 export interface CorporateRegistryProvider {
   name: string;

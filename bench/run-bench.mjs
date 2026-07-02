@@ -40,6 +40,10 @@ async function main() {
       // Bid-history is a real accumulating store in production; the bench keeps
       // it stateless so the 56 scenarios stay deterministic + order-independent.
       SHIELD_BID_HISTORY_ENABLE: '0',
+      // Open Corporates corporate-registry is real + live in production (free
+      // tier, token-gated); the bench keeps it off so no network call leaks in
+      // and the 56 scenarios stay deterministic + latency-bounded.
+      SHIELD_CORPORATE_REGISTRY_ENABLE: '0',
       LOG_LEVEL: 'error',
     },
   });

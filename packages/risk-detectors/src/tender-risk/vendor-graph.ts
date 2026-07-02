@@ -161,5 +161,6 @@ export async function vendorGraphSignals(d: TenderDescriptor, ctx: ScanContext):
 
 export const VENDOR_GRAPH_DISCLAIMER =
   'Vendor-graph runs lexical cross-references (bidder↔EMD-payee, trusted-vendor) from declared data. ' +
-  'Director / common-ownership linkage against a corporate registry (MCA/GST) runs only when a provider is ' +
-  'configured; otherwise it is honestly marked NOT assessed — a low score is not a clean bill of tender.';
+  'Director / common-ownership linkage runs against a corporate registry when a provider is configured ' +
+  '(Open Corporates free tier via SHIELD_OPENCORPORATES_TOKEN, or an injected MCA/GST provider); ' +
+  'otherwise it is honestly marked NOT assessed — a low score is not a clean bill of tender.';

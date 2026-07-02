@@ -23,6 +23,14 @@ export { setKnownDeepfakeBank, LOCAL_FORENSICS_DISCLAIMER } from './deepfake/loc
 export { perceptualHash, hammingDistanceHex } from './deepfake/forensics.js';
 // url-risk RDAP registry provider (Phase 2): real registration-age + status signals.
 export { createRdapProvider, parseRdap, getRdapProvider, rdapEnabled } from './url-risk/rdap.js';
+// tender-risk Open Corporates corporate-registry provider (Phase 3): real
+// director / common-ownership linkage via the free-tier Open Corporates API
+// (token via SHIELD_OPENCORPORATES_TOKEN). Honest "not assessed" when no token.
+export {
+  createOpenCorporatesProvider,
+  getCorporateRegistryProvider,
+  corporateRegistryEnabled,
+} from './tender-risk/open-corporates.js';
 // Risk-case evidence report builder (Phase 2): pure JSON/text export feeding the
 // REST /api/risk/report (JSON/PDF/text) surface + shield.export_report MCP tool.
 export {
