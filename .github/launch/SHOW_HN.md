@@ -8,7 +8,7 @@
 
 - Show HN: Block your AI agent from sending PII or running rm -rf — open-source MCP
 - Show HN: 1ms p95 security gateway for Claude/OpenAI/Cursor tool calls
-- Show HN: I built a security firewall for MCP tool calls; 45/45 adversarial bench
+- Show HN: I built a security firewall for MCP tool calls; 56/56 adversarial bench
 
 ---
 
@@ -21,14 +21,14 @@ The pitch in one sentence: every tool call passes through Shield first, where a 
 **What's in it today:**
 
 - 8 built-in policy rules (dangerous shell, dangerous SQL, external-email PII, prod deploy, payments, social publish, fs sandbox, browser denylist)
-- PII detector with 28 types and cryptographic checksum validators (Luhn for credit cards, Verhoeff for Aadhaar, mod-97 for IBAN, mod-11 for NHS, etc.)
+- PII detector with 26 floor types (+4 NER-only via the Presidio booster) and cryptographic/format validators (Luhn for credit cards, Verhoeff for Aadhaar, mod-97 for IBAN, mod-11 for NHS, etc.)
 - Injection detector with 6 stages: standard regex, structural HTML/JSON, Unicode confusables, base64/hex/percent decode, spaced-letters, multilingual (13 non-English languages plus English)
 - **Taint tracking** — MinHash + n-gram fingerprinting so paraphrased/reformatted text from a prior `browser.fetch` is detected when it flows into an outbound channel. I haven't seen this anywhere else for MCP.
 - **Capability tokens** — 60s, single-use, args-bound JWTs so an intercepted token is useless beyond one specific call
-- **Attack-chain detection** — 20 multi-step patterns with data-flow tracking (output of step N appearing in args of step N+1 escalates the chain match)
+- **Attack-chain detection** — 19 multi-step patterns with data-flow tracking (output of step N appearing in args of step N+1 escalates the chain match)
 - HMAC-signed decisions with key rotation, full evidence-tree provenance, regulatory hints (PCI/HIPAA/GDPR/SOX/FERPA/DPDP with CFR/article citations and explicit "this is not legal compliance" disclaimer)
 - Prometheus metrics, rate limiting, circuit breakers, fail-boot in production with dev secrets
-- 130 unit + security tests, 45/45 adversarial benchmark, p95 latency ~2.3 ms
+- 413 unit + security tests, 56/56 adversarial benchmark, p95 latency ~10 ms
 
 **What's explicitly NOT claimed:**
 
@@ -41,7 +41,7 @@ The pitch in one sentence: every tool call passes through Shield first, where a 
 
 Most AI security tools (Lakera, NeMo, Nightfall) sit in front of the LLM API. JAK Shield sits between the agent and the tools — a different shape. I think the MCP tool-call boundary is the right place for security because that's where the agent acquires real-world capability. Curious if HN agrees.
 
-Repo + 45-scenario benchmark + perf SLO check in CI: https://github.com/inbharatai/jak-shield
+Repo + 56-scenario benchmark + perf SLO check in CI: https://github.com/inbharatai/jak-shield
 
 Happy to answer anything. Especially adversarial inputs you think might evade the detectors — I'll add them to `bench/scenarios.json` and credit you.
 

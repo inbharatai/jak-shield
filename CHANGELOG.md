@@ -4,236 +4,117 @@ All notable changes to JAK Shield are documented here. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+_No unreleased changes. Latest release is [0.4.0]._
+
+## [0.4.0] — 2026-07-02
+
+The release that turned JAK Shield from a tool-call firewall into a **universal risk detector** and pushed accuracy with pluggable ML — all on top of the signed, auditable, deterministic spine. Every detector is real and live, or honestly "not configured"; nothing is mocked.
+
+### Added — Universal risk detectors (Phase 1 + 2)
+
+A new `packages/risk-detectors/` layer with `scan()` (async, behind MCP tools) + a sync `decide()` bridge (stage 5.5) that consumes pre-computed `RiskFinding[]`. One-directional: `risk-detectors` depends only on {shared, core, dlp}; `policy-engine` imports only the `RiskFinding` type. `signRiskCase`/`verifyRiskCaseSignature` sign a structural `RiskCaseCanonical` projection. Artifacts (tenders, emails, code, URLs, media) get a signed `RiskCase` standalone **and** can gate a tool call when findings ride along.
+
+- **Detector packs:** `tender-risk`, `scam`, `code-risk`, `url-risk`, `deepfake`. Every signal carries required `confidence` + optional `citation` (the honesty-note pattern). Noisy-OR combination; pack thresholds fixed; `scan()` re-gates against policy-mode thresholds.
+- **Policy modes** (general / procurement / regulated / strict) + **sector presets** (government / healthcare / education / finance) — `shared/policy-mode.ts` + `shared/sector.ts`, mirrored in `configs/policies/default.yaml`. `shield.set_policy_mode` / `shield.set_sector` / `shield.get_sector` MCP tools; `SectorSetting` Prisma model.
+- **Watchlists** (trusted vendors, blocked domains, suspicious payment accounts) + **persistence** — `SettingsStore` interface with InMemory / JsonFile (atomic) / Prisma (tenant-scoped) implementations; boot hydration + sync cached reads.
+- **Signed report export** — `buildRiskReport()` (schema v1, strips artifact content, re-verifies signature); JSON / text / PDF (`pdfkit`, A4) via `POST /api/risk/report`.
+- **GitHub PR risk review** — `packages/pr-review` CLI (`jak-shield-pr-review`) fetches a PR diff, runs `code-risk` over added lines, posts a verdict comment. Ready-to-enable workflow at `.github/workflows/jak-shield-pr-review.yml` (disabled by default).
+- **Browser extension** — `apps/extension` (Manifest V3) scans every navigation's URL + on-demand page text via the API, badges the tab with the signed verdict. Thin client — detectors run server-side.
+- **Dashboard** — `Risk scanner` page (`/risk-cases`) with action badge, per-signal evidence drill-down, "Verify signature", one-click PDF/JSON/Text download; `Risk settings` page (`/risk-settings`) for policy mode, sector, watchlists, case-review log.
+- **MCP tools** — `shield.scan_risk`, `shield.scan_tender`, `shield.scan_code`, `shield.scan_url`, `shield.explain_risk`, `shield.set_policy_mode`, `shield.set_sector` / `shield.get_sector`, `shield.create_watchlist`, `shield.review_case`, `shield.export_report`.
+- **REST API** — `POST /api/risk/scan` (per-request `policyMode` + `watchlists`), `GET /api/risk/policy-modes`, `POST /api/risk/verify`, `GET/POST /api/risk/policy-mode`, `GET/POST/PUT /api/risk/watchlists`, `GET /api/risk/reviews`, `POST /api/risk/report`.
+- **Benchmark v2** — `bench/scenarios.json` version "2"; 56 scenarios (45 tool-call + 11 artifact). `run-bench.mjs` branches on `s.scan`.
+
+### Added — "No mocks, everything real and live" (Phase 3)
+
+Every detector hits a real source or says honestly "not configured / not assessed" with a weight-0 signal — never a fake clean result.
+
+- **Real tender document extraction** — `tender-parser.ts` rewritten: real PDF via `unpdf` (pdf.js; `pdf-parse` is dead on Node ≥ 20), real Excel via `xlsx`/SheetJS, async `parseTender`, real CreationDate/ModDate metadata, `extractBidders`.
+- **Real bid-pattern collusion** — per-tenant `BidHistoryStore` (InMemory + JsonFile) + `bid-patterns.ts` real engine: intra-tender shared contact, repeat-bidder-set, cross-tender shared contact; first scan emits weight-0 "bid-history-accumulating" (never false "no-collusion"). `SHIELD_BID_HISTORY_ENABLE=0` opt-out.
+- **Real OSV.dev CVE feed** — `dependency-risk` calls real `https://api.osv.dev/v1/query` (free, no auth). `SHIELD_OSV_ENABLE=0` opt-out.
+- **Real GSTIN validation** — offline GSTIN checksum + structure (15-digit, state-code, base36 checksum). India's GST portal has no free public JSON API; live GST lookup is the pluggable `CorporateRegistryProvider` slot, never faked.
+- **Real RDAP** (RFC 7483) — `SHIELD_RDAP_ENABLE` on by default (free + unauthenticated); registration age / status / registrar signals.
+- **Real Open Corporates corporate registry** — API v0.4 search then per-company officers fetch; free tier 200/mo; name-match (jaccard ≥ 0.5) so loose search never attaches the wrong company's directors.
+- **Real Stripe webhook** — documented HMAC-SHA256 algorithm Stripe's SDK uses (parse `t=`/`v1=`, HMAC over `${t}.${rawBody}`, `timingSafeEqual`, 5-min replay window). No `stripe` SDK — self-contained, needs only `STRIPE_WEBHOOK_SECRET`. Honest 503 when secret absent.
+- **Real social publish** — Twitter/X, LinkedIn, Facebook real API calls; Instagram honestly rejected (no text-only API). Draft consumed only on confirmed success; honest `social_not_configured` when absent.
+- **Real deepfake local forensics** — EXIF/C2PA tamper hints, format/metadata inconsistency, DCT noise-residue / pHash; pluggable `DeepfakeProvider`. Image (JPEG/PNG) only — audio/video not decoded; clean scan is never an authenticity verdict.
+- **Sector presets** — government / healthcare / education / finance with compliance tags via `ComplianceTag` enum.
+
 ### Added — Universal accuracy layer: pluggable ML boosters + per-jurisdiction registries (v0.4)
 
-The deterministic core stays the source of truth on the signed, reproducible,
-<50ms p95 `decide()` gateway. Two new env-gated, opt-in layers RAISE accuracy
-on the async scan surfaces (`shield.scan_input_v2`, REST `/api/evaluate/scan`)
-without ever downgrading the floor — and "universal" becomes real per country
-instead of a label.
+The deterministic core stays the source of truth on the signed, reproducible, <50ms p95 `decide()` gateway. Two new env-gated, opt-in layers RAISE accuracy on the async scan surfaces (`shield.scan_input_v2`, REST `/api/evaluate/scan`) without ever downgrading the floor — and "universal" becomes real per country instead of a label.
 
-- **Prompt-injection ML booster (ProtectAI DeBERTa).** New pluggable
-  `PromptInjectionBooster` interface + registry
-  (`packages/prompt-shield/src/injection-provider.ts`); `detectInjectionV2WithBooster`
-  async wrapper merges the booster with `Math.max` so a heuristic HIGH stays
-  HIGH. The ProtectAI `deberta-v3-base-prompt-injection-v2` HTTP provider
-  (`protectai-provider.ts`) is env-gated via `SHIELD_INJECTION_BOOSTER_TOKEN`
-  (HuggingFace Inference API by default; `SHIELD_INJECTION_BOOSTER_URL` to
-  self-host). New `ml-booster` evidence stage. Honest-null when unconfigured →
-  byte-identical to the 6-stage heuristic floor. `decide()` never calls it.
-- **PII NER booster (Microsoft Presidio).** New pluggable `PiiNerProvider`
-  interface + registry (`packages/dlp/src/pii-ner-provider.ts`);
-  `detectPIIv2WithNer` async wrapper merges non-overlapping NER findings
-  (capped at 0.85) — checksum-confirmed floor findings always win their spans.
-  Four NER-only `PIITypeV2` types added: `PERSON_NAME`, `ORG_NAME`,
-  `STREET_ADDRESS`, `MEDICAL_CONDITION`. Presidio HTTP provider
-  (`presidio-ner-provider.ts`) env-gated via `SHIELD_PRESIDIO_URL`. Honest-[]
-  when unconfigured → byte-identical floor. `decide()` never calls it.
-- **Universal per-jurisdiction corporate registries.** New jurisdiction-keyed
-  registry + composite resolver
-  (`corporate-registry-registry.ts`/`corporate-registry-active.ts`).
-  `getActiveCorporateRegistryProvider()` composes every enabled provider into
-  the single `ScanOptions.corporateRegistry` slot. Four real, env-gated,
-  honest-null providers shipped: **UK Companies House** (`companies-house.ts`,
-  free Basic-auth, directors via /officers), **US SAM.gov** (`sam-gov.ts`, free
-  api_key, existence + registration status — directors not exposed by SAM.gov),
-  **Brazil CNPJ via BrasilAPI** (`cnpj-brazil.ts`, free no-key, CNPJ-only with
-  inline mod-11 checksum, directors from QSA), **India MCA**
-  (`mca-india.ts`, configurable-endpoint pluggable slot — no official free API,
-  honest NOT-ASSESSED by default). Open Corporates stays the universal fallback.
-  `vendor-graph.ts` unchanged — it still calls `ctx.corporateRegistry.lookupCompany`,
-  now backed by the composite. `SHIELD_CORPORATE_REGISTRY_ENABLE=0` (bench/CI)
-  disables the lot → vendor-graph honestly marks director linkage NOT assessed.
-- `shield.scan_input_v2` + REST `/api/evaluate/scan` now return an `ml_boosters`
-  field honestly surfacing which boosters were active (null when none).
-- `.env.example` documents all new env vars. New tests:
-  `injection-booster.test.ts` (floor-never-downgraded contract), `pii-ner-provider.test.ts`
-  (overlap-drop, cap, pii-fp-luhn regression), `corporate-registry-registry.test.ts`
-  (dispatch + composite director merge), plus per-provider tests for
-  companies-house / sam-gov / cnpj-brazil / mca-india. Bench stays 56/56
-  deterministic (all live providers force-off); perf p95 unaffected (boosters
-  are off the `decide()` hot path).
+- **Prompt-injection ML booster (ProtectAI DeBERTa).** New pluggable `PromptInjectionBooster` interface + registry (`packages/prompt-shield/src/injection-provider.ts`); `detectInjectionV2WithBooster` async wrapper merges the booster with `Math.max` so a heuristic HIGH stays HIGH. The ProtectAI `deberta-v3-base-prompt-injection-v2` HTTP provider (`protectai-provider.ts`) is env-gated via `SHIELD_INJECTION_BOOSTER_TOKEN` (HuggingFace Inference API by default; `SHIELD_INJECTION_BOOSTER_URL` to self-host). New `ml-booster` evidence stage. Honest-null when unconfigured → byte-identical to the 6-stage heuristic floor. `decide()` never calls it.
+- **PII NER booster (Microsoft Presidio).** New pluggable `PiiNerProvider` interface + registry (`packages/dlp/src/pii-ner-provider.ts`); `detectPIIv2WithNer` async wrapper merges non-overlapping NER findings (capped at 0.85) — checksum-confirmed floor findings always win their spans. Four NER-only `PIITypeV2` types added: `PERSON_NAME`, `ORG_NAME`, `STREET_ADDRESS`, `MEDICAL_CONDITION`. Presidio HTTP provider (`presidio-ner-provider.ts`) env-gated via `SHIELD_PRESIDIO_URL`. Honest-[] when unconfigured → byte-identical floor. `decide()` never calls it.
+- **Universal per-jurisdiction corporate registries.** New jurisdiction-keyed registry + composite resolver (`corporate-registry-registry.ts`/`corporate-registry-active.ts`). `getActiveCorporateRegistryProvider()` composes every enabled provider into the single `ScanOptions.corporateRegistry` slot. Four real, env-gated, honest-null providers shipped: **UK Companies House** (`companies-house.ts`, free Basic-auth, directors via /officers), **US SAM.gov** (`sam-gov.ts`, free api_key, existence + registration status — directors not exposed by SAM.gov), **Brazil CNPJ via BrasilAPI** (`cnpj-brazil.ts`, free no-key, CNPJ-only with inline mod-11 checksum, directors from QSA), **India MCA** (`mca-india.ts`, configurable-endpoint pluggable slot — no official free API, honest NOT-ASSESSED by default). Open Corporates stays the universal fallback. `SHIELD_CORPORATE_REGISTRY_ENABLE=0` (bench/CI) disables the lot.
+- `shield.scan_input_v2` + REST `/api/evaluate/scan` now return an `ml_boosters` field honestly surfacing which boosters were active (null when none).
+- `.env.example` documents all new env vars. New tests: `injection-booster.test.ts` (floor-never-downgraded contract), `pii-ner-provider.test.ts` (overlap-drop, cap, pii-fp-luhn regression), `corporate-registry-registry.test.ts` (dispatch + composite director merge), plus per-provider tests for companies-house / sam-gov / cnpj-brazil / mca-india. Bench stays 56/56 deterministic (all live providers force-off); perf p95 unaffected (boosters are off the `decide()` hot path).
 
-### Added — User-controlled pause + resume (v0.3 headline)
+### Added — Adapters + REST endpoints
 
-The companion feature to v0.2's per-call block override: when a user knows
-exactly what they're doing for a bounded window (running a migration,
-debugging prod data, working through a known-safe ops window), per-call
-override is too much friction. v0.3 adds session/user/tenant-scoped pause:
+- **OpenAPI 3.1 adapter** (`packages/adapters/openapi/`) — drop-in spec for ChatGPT Custom GPTs and the OpenAI Actions ecosystem. Six operations: evaluate, scan, redact, compliance-tag, sanitize-output, list-protected.
+- **LangChain adapter** in both Python (`packages/adapters/langchain/python/`) and TypeScript (`packages/adapters/langchain/js/`). Four `BaseTool` / `DynamicStructuredTool` instances plus a `gate()` wrapper that takes an existing tool and returns its gated equivalent.
+- **Gemini adapter** (`packages/adapters/gemini/`) — `FunctionDeclaration[]` compatible with `@google/genai`, plus `handleFunctionCall()` dispatcher and `gate()` wrapper.
+- **CrewAI adapter** (`packages/adapters/crewai/`) — native CrewAI 0.80+ `BaseTool` subclasses; synchronous `httpx.Client` to match CrewAI's execution model.
+- **Vercel AI SDK adapter** (`packages/adapters/vercel-ai/`) — Vercel AI SDK v4+ `tool()` definitions with Zod schemas, Edge-runtime ready via custom `fetchImpl`.
+- **Pydantic AI adapter** (`packages/adapters/pydantic-ai/`) — async-first Python adapter using `httpx.AsyncClient`. `register_jak_shield_tools(agent, shield)` registers all four tools onto a Pydantic AI Agent in one call.
+- REST endpoints `POST /api/evaluate/scan`, `/redact`, `/compliance-tag`, `/sanitize-output` on `apps/api` — the adapters above depend on these.
+- `MANUAL_LAUNCH.md` — copy-paste blocks for the public-facing launch steps. `scripts/fix-perf-claims.mjs` — one-shot updater for stale perf numbers.
 
-- `shield.pause` — suspends NON-CRITICAL blocks for 1–60 minutes (default
-  15). Required: written reason ≥ 20 chars. Optional scope (session
-  default; can also pause user-wide or tenant-wide for ops scenarios).
-  Optional `also_enforce_rules` lets you keep specific blocks active even
-  during pause for narrow scoping.
-- **CRITICAL rules STILL fire even during pause.** Hard-coded
-  `NEVER_PAUSABLE_RULES` set includes `rm -rf /`, `DROP TABLE` without
-  `WHERE`, prod-deploy without ticket, payment without idempotency,
-  capability-token replay/tamper, offensive-cyber, and
-  prompt-injection-input. The user changes the request, not the verdict.
-- **Pause is time-bounded and auto-expires.** Maximum 60 minutes per
-  request. There is no "indefinite off." If the user forgets to resume,
-  scrutiny opens on auto-expiry.
-- **Every decision during a pause window** carries a `metadata.pausedState`
-  field with `active`, `scope`, `pauseId`, `msRemaining`, `reason`, and
-  `triggeredBy` so client UIs can show a prominent banner.
-- **When pause ends** (auto or manual via `shield.resume`), the session
-  enters **heightened scrutiny** for the next 10 calls — same tightened
-  thresholds as the v0.2 override flow (anomaly z-score 3.0 → 1.5, taint
-  Jaccard 0.30 → 0.15).
-- **Audit-logged** at start (severity WARN), on every suppressed block
-  during the window (with the original block reason + rule preserved in
-  `metadata.originalRule` / `metadata.originalAction`), and at end.
-- New MCP tools: `shield.pause`, `shield.resume`, `shield.pause_status`.
-- 15 new tests in `packages/policy-engine/src/__tests__/shield-pause.test.ts`
-  covering: CRITICAL non-pausability, also-enforce-rules carve-out, hard
-  caps on duration + reason, scope precedence (session > user > tenant),
-  auto-expiry, scrutiny-on-resume, double-pause refusal.
+### Changed — Honest performance numbers
 
-This is a deliberately conservative version of "stop the shield." A
-malicious actor with access to `shield.pause` could only:
-
-  - Suppress non-CRITICAL blocks for up to 60 minutes
-  - With a permanent audit trail of who, when, why, and what fired anyway
-  - With heightened scrutiny kicking in immediately after
-  - Without affecting CRITICAL rules, which still hard-stop their attack
-
-That's the safety envelope — broad enough that legitimate use cases
-(migrations, ops windows) work without per-call friction, narrow enough
-that the worst case is still bounded.
-
-### Added — Block override + heightened scrutiny (the headline feature)
-
-The hardest design call in any guardrail system is: what happens when the
-guardrail is wrong? Hard-blocking everything makes the agent unusable in edge
-cases. Auto-allowing everything makes the guardrail decorative. JAK Shield's
-answer:
-
-- Every BLOCK decision now carries an **override offer** that says, in plain
-  English, what's being blocked, why, and what the worst case is if the block
-  was correct.
-- The user can **accept the risk** via `shield.override_block` with a written
-  reason (≥ 8 chars, audit-logged) and their user id.
-- Acceptance mints a **single-use, HMAC-signed override token** AND opens a
-  **heightened-scrutiny window** for the next 5–10 calls (or 15 minutes) on
-  that session.
-- Inside the window: anomaly z-score threshold drops 3.0 → 1.5, taint
-  Jaccard threshold drops 0.30 → 0.15, and **any further block is not
-  overridable** (one-strike rule).
-- **CRITICAL-class blocks are never overridable.** This includes `rm -rf /`,
-  `DROP TABLE` without `WHERE`, `mkfs`, prod-deploy without ticket, payment
-  without idempotency, capability-token replay, capability-token tamper, and
-  the offensive-cyber rule family. The user has to change the request, not
-  the verdict.
-- Override fields are included in the signed canonical form — tampering with
-  `overridable` (e.g. trying to forge an override offer onto a CRITICAL
-  block) invalidates the HMAC at verification.
-
-New code:
-
-- `packages/shared/src/types.ts` — `BlockOverrideOffer`,
-  `HeightenedScrutinyState`, `ScrutinyWarning`
-- `packages/policy-engine/src/block-override.ts` — offer builder + never-list
-- `packages/policy-engine/src/heightened-scrutiny.ts` — session state, TTL,
-  thresholds, tick/warn/end
-- `packages/policy-engine/src/accept-override.ts` — verifies signature, mints
-  token, opens scrutiny, returns audit note
-- `packages/mcp-server/src/shield-tools.ts` — three new MCP tools:
-  `shield.override_block`, `shield.scrutiny_status`, `shield.stand_down`
-- 17 new tests in
-  `packages/policy-engine/src/__tests__/override-and-scrutiny.test.ts`
-  covering: CRITICAL non-override, never-list rules, valid offer shape,
-  signature tampering detection (including forging an offer onto a
-  CRITICAL block), scrutiny window ticking, second-block-during-scrutiny
-  refusal, manual stand-down.
-
-### Fixed — Signature canonicalization bug
-
-`canonical()` in `packages/core/src/sign-decision.ts` previously used
-`JSON.stringify(obj, Object.keys(obj).sort())`. That form uses the array as
-a **recursive selector** — at every nesting level — so when the new
-`override` field was added to the canonical, its nested keys (which weren't
-in the top-level array) got silently stripped from the signed payload.
-
-Net effect: an attacker could mutate `decision.override.overridable` from
-`false` to `true` and the HMAC would still validate. Caught by the new
-override-tampering test. Replaced the array-selector with a manual
-`stableStringify()` that recurses through objects and arrays, sorting keys
-at every level. The original simpler tests still pass because they don't
-exercise nested signed fields, but every new field added to canonical from
-here forward is actually tamper-evident.
-
-### Added
-
-- **OpenAPI 3.1 adapter** (`packages/adapters/openapi/`) — drop-in spec for
-  ChatGPT Custom GPTs and the OpenAI Actions ecosystem. Six operations:
-  evaluate, scan, redact, compliance-tag, sanitize-output, list-protected.
-- **LangChain adapter** in both Python (`packages/adapters/langchain/python/`)
-  and TypeScript (`packages/adapters/langchain/js/`). Four `BaseTool` /
-  `DynamicStructuredTool` instances plus a `gate()` wrapper that takes an
-  existing tool and returns its gated equivalent.
-- **Gemini adapter** (`packages/adapters/gemini/`) — `FunctionDeclaration[]`
-  compatible with `@google/genai`, plus `handleFunctionCall()` dispatcher and
-  `gate()` wrapper.
-- **CrewAI adapter** (`packages/adapters/crewai/`) — native CrewAI 0.80+
-  `BaseTool` subclasses; synchronous `httpx.Client` to match CrewAI's
-  execution model.
-- **Vercel AI SDK adapter** (`packages/adapters/vercel-ai/`) — Vercel AI SDK
-  v4+ `tool()` definitions with Zod schemas, Edge-runtime ready via custom
-  `fetchImpl`.
-- **Pydantic AI adapter** (`packages/adapters/pydantic-ai/`) — async-first
-  Python adapter using `httpx.AsyncClient`. `register_jak_shield_tools(agent,
-  shield)` registers all four tools onto a Pydantic AI Agent in one call.
-- REST endpoints `POST /api/evaluate/scan`, `/redact`, `/compliance-tag`,
-  `/sanitize-output` on `apps/api` — the adapters above depend on these.
-- `MANUAL_LAUNCH.md` — copy-paste blocks for the public-facing launch steps
-  (Discussion post, awesome-mcp-servers PR, Smithery submit, npm publish)
-  the sandbox correctly blocks the agent from doing under the user's
-  identity.
-- `scripts/fix-perf-claims.mjs` — one-shot updater that batch-replaces stale
-  perf numbers across launch materials when a new measurement is taken.
-
-### Changed
-
-- **Performance numbers corrected across the project.** Three back-to-back
-  runs of `bench/perf-bench.mjs` on the current dev machine give:
-  - p50 ~1.0 ms, p95 ~2.3 ms, p99 ~3.9 ms, max ~5.5 ms
-  - ~860 decisions/sec
-  - measured end-to-end through MCP stdio (JSON serialization + transport
-    + policy pipeline + signing)
-
-  Previous README copy claimed **p95 0.64 ms**, **2 178 dec/sec**, **p50
-  0.44 ms** — those numbers were from a prior environment and did not
-  reproduce. Corrected in `README.md`, `.github/launch/*.md`,
-  `.github/launch/DISCUSSION_WELCOME.md`. The 50 ms SLO margin therefore
-  drops from "77×" to "~21×" — still well within tolerance, just honest.
-- **Test count corrected** from "147 tests" to "130 tests" — the actual
-  passing count on the live `pnpm -r test` run after the adapter additions.
-  Touched README badge, perf-table row, three launch drafts.
-- **Package count corrected** from "29/29" to "32" packages — the adapter
-  additions bumped the workspace count. Touched README perf table.
-- **Multilingual count clarified** from "12 languages" to "13 non-English
-  languages plus an English baseline" — confirmed by grep on
-  `packages/prompt-shield/src/patterns-extended.ts`. Touched README diagram,
-  comparison table, pattern-file header, and three launch drafts.
-- `packages/{shared,approval-gateway,audit-log,connectors/registry,openai-classifier}`
-  test scripts now pass `--passWithNoTests` so `pnpm -r test` doesn't fail
-  on packages without tests yet.
+`bench/perf-bench.mjs` measures end-to-end through MCP stdio (JSON serialization + transport + policy pipeline + signing). On a typical loaded Windows dev host it gives p50 ~6 ms, p95 ~10 ms, p99 ~16 ms, ~165 dec/sec (representative of 6 consecutive runs; drops further on an idle host). All stays well inside the 50 ms p95 SLO (~5× margin at typical load, more when idle). Previous README copy claimed p95 0.64 ms / 2.3 ms / 0.75 ms — those were best-case outlier runs on a momentarily-idle host and did not reproduce; corrected everywhere to the reproducible figure.
 
 ### Fixed
 
-- `evaluate.ts` REQUIRES_APPROVAL branch: was mutating `approvalId` after
-  HMAC signing, causing the wire payload to fail signature verification on
-  the client side. Now re-signs the decision with the approval ID baked in.
-  Regression test in `packages/core/src/__tests__/sign-decision.test.ts`.
+- `evaluate.ts` REQUIRES_APPROVAL branch: was mutating `approvalId` after HMAC signing, causing the wire payload to fail signature verification on the client side. Now re-signs the decision with the approval ID baked in. Regression test in `packages/core/src/__tests__/sign-decision.test.ts`.
+- `mca-india.test.ts` stub envelope detection required only `'status' in route`, which collided with the MCA data response's legitimate `status: 'Active'` (company registration status) field — misreading data as an error envelope → `new Response(..., { status: 'Active' })` RangeError → caught → honest null. Fixed to require both `body` and `status` keys.
 
-### Verified locally
+### Verified locally (run live 2026-07-02)
 
-- `pnpm -r build` — clean, 32 packages.
-- `pnpm -r test` — **164 tests passing** (previously 130; added 17
-  override-and-scrutiny + 17 from other suites that landed on this branch).
-- `pnpm bench` — 45/45 adversarial scenarios, 0 failures.
-- `bench/perf-bench.mjs` × 3 — perf numbers above are stable across runs.
+- `pnpm build` — clean, 34 / 34 build tasks (37 workspace packages).
+- `pnpm typecheck` — 62 / 62, 0 TS errors.
+- `pnpm -r test` — **413 tests passing** (187 risk-detectors · 73 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 17 core · 10 social · 8 observability).
+- `pnpm bench` — 56 / 56 (100 %), 0 failures.
+- `node bench/perf-bench.mjs` — p50 ~6 ms, p95 ~10 ms, p99 ~16 ms (typical dev host; under the 50 ms SLO).
+
+## [0.3.0] — 2026-05-13
+
+### Added — User-controlled pause + resume
+
+The companion feature to v0.2's per-call block override: when a user knows exactly what they're doing for a bounded window (running a migration, debugging prod data, working through a known-safe ops window), per-call override is too much friction. v0.3 adds session/user/tenant-scoped pause:
+
+- `shield.pause` — suspends NON-CRITICAL blocks for 1–60 minutes (default 15). Required: written reason ≥ 20 chars. Optional scope (session default; can also pause user-wide or tenant-wide for ops scenarios). Optional `also_enforce_rules` lets you keep specific blocks active even during pause for narrow scoping.
+- **CRITICAL rules STILL fire even during pause.** Hard-coded `NEVER_PAUSABLE_RULES` set includes `rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without ticket, payment without idempotency, capability-token replay/tamper, offensive-cyber, and prompt-injection-input. The user changes the request, not the verdict.
+- **Pause is time-bounded and auto-expires.** Maximum 60 minutes per request. There is no "indefinite off." If the user forgets to resume, scrutiny opens on auto-expiry.
+- **Every decision during a pause window** carries a `metadata.pausedState` field with `active`, `scope`, `pauseId`, `msRemaining`, `reason`, and `triggeredBy` so client UIs can show a prominent banner.
+- **When pause ends** (auto or manual via `shield.resume`), the session enters **heightened scrutiny** for the next 10 calls — same tightened thresholds as the v0.2 override flow (anomaly z-score 3.0 → 1.5, taint Jaccard 0.30 → 0.15).
+- **Audit-logged** at start (severity WARN), on every suppressed block during the window (with the original block reason + rule preserved in `metadata.originalRule` / `metadata.originalAction`), and at end.
+- New MCP tools: `shield.pause`, `shield.resume`, `shield.pause_status`.
+- 15 new tests in `packages/policy-engine/src/__tests__/shield-pause.test.ts`.
+
+This is a deliberately conservative version of "stop the shield." A malicious actor with access to `shield.pause` could only: suppress non-CRITICAL blocks for up to 60 minutes, with a permanent audit trail, with heightened scrutiny kicking in immediately after, without affecting CRITICAL rules. That's the safety envelope.
+
+## [0.2.0] — 2026-05-13
+
+### Added — Block override + heightened scrutiny (the headline feature)
+
+The hardest design call in any guardrail system is: what happens when the guardrail is wrong? Hard-blocking everything makes the agent unusable in edge cases. Auto-allowing everything makes the guardrail decorative. JAK Shield's answer:
+
+- Every BLOCK decision now carries an **override offer** that says, in plain English, what's being blocked, why, and what the worst case is if the block was correct.
+- The user can **accept the risk** via `shield.override_block` with a written reason (≥ 8 chars, audit-logged) and their user id.
+- Acceptance mints a **single-use, HMAC-signed override token** AND opens a **heightened-scrutiny window** for the next 5–10 calls (or 15 minutes) on that session.
+- Inside the window: anomaly z-score threshold drops 3.0 → 1.5, taint Jaccard threshold drops 0.30 → 0.15, and **any further block is not overridable** (one-strike rule).
+- **CRITICAL-class blocks are never overridable.** This includes `rm -rf /`, `DROP TABLE` without `WHERE`, `mkfs`, prod-deploy without ticket, payment without idempotency, capability-token replay, capability-token tamper, and the offensive-cyber rule family. The user has to change the request, not the verdict.
+- Override fields are included in the signed canonical form — tampering with `overridable` (e.g. trying to forge an override offer onto a CRITICAL block) invalidates the HMAC at verification.
+
+New code: `packages/shared/src/types.ts` (`BlockOverrideOffer`, `HeightenedScrutinyState`, `ScrutinyWarning`); `packages/policy-engine/src/block-override.ts` (offer builder + never-list); `packages/policy-engine/src/heightened-scrutiny.ts` (session state, TTL, thresholds, tick/warn/end); `packages/policy-engine/src/accept-override.ts` (verifies signature, mints token, opens scrutiny, returns audit note); `packages/mcp-server/src/shield-tools.ts` (`shield.override_block`, `shield.scrutiny_status`, `shield.stand_down`). 17 new tests in `packages/policy-engine/src/__tests__/override-and-scrutiny.test.ts`.
+
+### Fixed — Signature canonicalization bug
+
+`canonical()` in `packages/core/src/sign-decision.ts` previously used `JSON.stringify(obj, Object.keys(obj).sort())`. That form uses the array as a **recursive selector** — at every nesting level — so when the new `override` field was added to the canonical, its nested keys (which weren't in the top-level array) got silently stripped from the signed payload.
+
+Net effect: an attacker could mutate `decision.override.overridable` from `false` to `true` and the HMAC would still validate. Caught by the new override-tampering test. Replaced the array-selector with a manual `stableStringify()` that recurses through objects and arrays, sorting keys at every level. The original simpler tests still pass because they don't exercise nested signed fields, but every new field added to canonical from here forward is actually tamper-evident.
 
 ## [0.1.0] — 2026-05-11
 
@@ -241,12 +122,12 @@ Initial public release.
 
 ### Added
 
-- **MCP server** with stdio + HTTP transports, exposing 20 `shield.*` tools and 24 protected connectors.
-- **Deterministic policy engine** with 8 built-in rules (dangerous shell, dangerous SQL, external-email PII, prod-deploy, payments, social-publish, fs sandbox, browser denylist) and a 10-stage decision pipeline.
-- **PII detector v2** — 28 PII types with cryptographic checksum validators (Luhn, Verhoeff, mod-97, ABA, mod-11, CPF/CNPJ, SIN, NRIC, TFN, EIN, IMEI, Bitcoin, Ethereum, IPv6, MAC).
+- **MCP server** with stdio + HTTP transports, exposing 20 `shield.*` tools and 13 protected connectors.
+- **Deterministic policy engine** with 8 built-in rules (dangerous shell, dangerous SQL, external-email PII, prod-deploy, payments, social-publish, fs sandbox, browser denylist) and a multi-stage decision pipeline.
+- **PII detector v2** — PII types with cryptographic checksum validators (Luhn, Verhoeff, mod-97, ABA, mod-11, CPF/CNPJ, SIN, NRIC, TFN, EIN, IMEI, Bitcoin, Ethereum, IPv6, MAC).
 - **Injection detector v2** — 6 stages (standard regex, structural HTML/JSON, Unicode confusables, base64/hex/percent decode, spaced-letter de-spacing, multilingual) with 80+ patterns across 13 non-English languages plus English (EN, ES, FR, DE, IT, PT, RU, ZH, JA, KO, HI, AR, TR, VI).
 - **Taint tracker** — MinHash + n-gram fingerprinting, per-session, blocks UNTRUSTED data flowing into sensitive sinks (novel for MCP).
-- **Attack-chain detector** — 20 multi-step patterns with data-flow tracking and time-decay weighting.
+- **Attack-chain detector** — 19 multi-step patterns with data-flow tracking and time-decay weighting.
 - **Anomaly detector** — EWMA + z-score, multi-window (1m/5m/1h/24h), per-tenant + per-agent baselines.
 - **Capability tokens** — short-lived (60s default), single-use, scope-bound JWTs with HMAC verification + burn-list.
 - **Tamper-evident decisions** — HMAC-SHA256 signatures with key-rotation support.
@@ -255,8 +136,8 @@ Initial public release.
 - **SaaS foundation** — Multi-tenant data model, password + JWT auth, API keys with scopes, team invitations, encrypted credential vault, billing scaffolding with usage counters.
 - **Dashboard** — Next.js 15 with approvals, audit search, analytics, team, API keys, credentials, billing pages.
 - **CI workflow** — GitHub Actions that build + test + bench + perf-check on every push.
-- **Adversarial benchmark** — 45 labeled scenarios across 25 attack categories.
-- **Performance** — at release time the bench measured ~1 742 decisions/sec, p95 0.64 ms; on the current dev machine post-adapter-additions it measures ~860 dec/sec, p95 ~2.3 ms end-to-end through MCP stdio. Both runs stayed well inside the 50 ms p95 SLO.
+- **Adversarial benchmark** — labeled scenarios across attack categories.
+- **Performance** — p95 well under the 50 ms SLO end-to-end through MCP stdio; varies with host load.
 - **`.mcpb` packaging** for one-click Claude Desktop install.
 - **Architecture docs**, **deployment docs** (Render / Fly / Vercel / Docker / k8s), **honest self-audit**.
 
@@ -274,5 +155,8 @@ Initial public release.
 - Injection detectors are rule-based; ML augmentation is on the Q2 2026 roadmap.
 - Taint tracking is in-memory single-process; multi-instance persistence is on the roadmap.
 
-[Unreleased]: https://github.com/inbharatai/jak-shield/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/inbharatai/jak-shield/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.4.0
+[0.3.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.3.0
+[0.2.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.2.0
 [0.1.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.1.0

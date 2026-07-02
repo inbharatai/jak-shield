@@ -76,7 +76,7 @@ const safeSend = gate(sendEmail, shield);
 
 ## What this is NOT
 
-- Not the full MCP surface (20 `shield.*` tools + 24 connectors). For that, use Gemini via an MCP-compatible client. The four operations exposed here cover the high-value path: evaluate, scan, redact, compliance-tag.
+- Not the full MCP surface (37 `shield.*` tools + 13 connectors). For that, use Gemini via an MCP-compatible client. The four operations exposed here cover the high-value path: evaluate, scan, redact, compliance-tag.
 - The function declarations work with any client that follows the Gemini FunctionDeclaration spec — but `handleFunctionCall` uses Node's `fetch`. For browser / Workers, pass a `fetchImpl`.
 
 License: MIT.

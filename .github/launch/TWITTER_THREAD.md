@@ -12,7 +12,7 @@ Today I'm shipping JAK Shield — an open-source security gateway that sits betw
 
 Every tool call blocked, redacted, or audited before it touches the real world.
 
-In < 1 ms. 🧵
+In ~10 ms p95. 🧵
 
 #MCP #AISafety #BuildInPublic
 
@@ -37,10 +37,10 @@ One prompt injection in a webpage → one `DROP TABLE` → one leaked SSN → on
 
 **3/11 — what JAK Shield does**
 
-Sits at the MCP tool-call boundary. 10-stage decision pipeline:
+Sits at the MCP tool-call boundary. 13-stage decision pipeline:
 
 ⚡ Block destructive SQL / shell
-🩺 Redact PII (28 types + checksums)
+🩺 Redact PII (26 floor types + 4 NER + checksums)
 🧬 Detect injection (6 stages, 13 non-English languages plus English)
 🧲 Track taint across calls
 🔗 Detect attack chains
@@ -56,7 +56,7 @@ Three things I haven't seen anywhere else for MCP:
 
 1. Taint tracking via MinHash — paraphrased webpage content flowing into outbound channels gets flagged
 2. Capability tokens — 60 s, single-use, args-bound JWTs
-3. Cross-call attack-chain detection — 20 patterns + data-flow tracking
+3. Cross-call attack-chain detection — 19 patterns + data-flow tracking
 
 #OpenSource #AIFirewall
 
@@ -64,10 +64,10 @@ Three things I haven't seen anywhere else for MCP:
 
 **5/11 — the benchmark**
 
-📊 45/45 on a labelled adversarial corpus
-📊 130 unit + security tests passing
-📊 p95 decision latency: ~2.3 ms (end-to-end through MCP stdio)
-📊 Throughput: ~860 dec/sec on stock CPU
+📊 56/56 on a labelled adversarial corpus
+📊 413 unit + security tests passing
+📊 p95 decision latency: ~10 ms (end-to-end through MCP stdio)
+📊 Throughput: ~165 dec/sec on stock CPU
 
 CI enforces a 50 ms p95 SLO. Current margin: ~21×.
 
@@ -86,7 +86,7 @@ What I'm NOT claiming:
 ❌ The compliance module emits hints, not legal classifications
 ❌ Zero customers — pre-revenue, open-source first
 
-What IS true: the engine is fast, signed, modular, and runs end-to-end in < 1 ms.
+What IS true: the engine is fast, signed, modular, and runs end-to-end in ~10 ms p95.
 
 #TransparentBuild
 
@@ -100,7 +100,7 @@ cd jak-shield && pnpm install && pnpm build
 node scripts/install-claude-desktop-mcp.mjs
 ```
 
-Restart Claude Desktop. Ask: "What jak-shield tools do you have?" → 38 tools.
+Restart Claude Desktop. Ask: "What jak-shield tools do you have?" → 37 tools.
 
 #ClaudeAI #DevTools
 
@@ -127,8 +127,8 @@ Configs are pre-built in `configs/mcp/`.
 
 Repo is MIT, public, ships with:
 
-📁 29 packages, 7000+ LoC TypeScript
-📁 45-scenario adversarial benchmark
+📁 37 packages, 7000+ LoC TypeScript
+📁 56-scenario adversarial benchmark
 📁 Architecture doc, deployment doc, honest self-audit
 📁 GitHub Actions CI on every push
 📁 Docker Compose for the full SaaS stack
@@ -181,9 +181,9 @@ If you don't want a thread:
 
 > Shipped JAK Shield today — open-source MCP security gateway for AI agents.
 >
-> Blocks DROP TABLE, redacts PII, detects injection in 13 non-English languages plus English, all in ~2.3 ms p95.
+> Blocks DROP TABLE, redacts PII, detects injection in 13 non-English languages plus English, all in ~10 ms p95.
 >
-> 45/45 adversarial benchmark. MIT.
+> 56/56 adversarial benchmark. MIT.
 >
 > github.com/inbharatai/jak-shield
 >

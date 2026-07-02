@@ -18,13 +18,13 @@ What it does:
 
 🔒 Deterministic policy engine — 8 built-in rules, fully open-source. No black-box ML deciding what your agent can do.
 
-🩺 PII detection — 28 identifier types (SSN, Aadhaar, IBAN, credit cards, PAN, NRIC, IPv6, crypto wallets, …) with cryptographic checksum validation. No more "the regex matched but it wasn't actually a credit card" false positives.
+🩺 PII detection — 26 identifier types (+4 NER-only via the Presidio booster) (SSN, Aadhaar, IBAN, credit cards, PAN, NRIC, IPv6, crypto wallets, …) with cryptographic checksum validation. No more "the regex matched but it wasn't actually a credit card" false positives.
 
 🧬 Prompt-injection detection across 13 non-English languages plus English. Catches Cyrillic confusables, base64-encoded payloads, HTML-comment-hidden instructions, multilingual jailbreaks.
 
 🧲 Cross-call taint tracking. If `browser.fetch` returns content from an untrusted URL and a later `gmail.send_email` body contains a paraphrased version, we flag it. Most security tools miss this entirely.
 
-🔗 Attack-chain detection. 20 multi-step attack patterns with data-flow analysis. Read sensitive file → POST webhook? Flagged.
+🔗 Attack-chain detection. 19 multi-step attack patterns with data-flow analysis. Read sensitive file → POST webhook? Flagged.
 
 ✋ Human-in-the-loop approval queue for risky actions, with a real dashboard.
 
@@ -34,7 +34,7 @@ What it does:
 
 📊 Prometheus metrics, rate limiting, circuit breakers, fail-boot on dev secrets in production.
 
-Performance: ~2.3 ms p95 per decision. ~860 dec/second on stock CPU. 45/45 adversarial benchmark scenarios pass.
+Performance: ~10 ms p95 per decision. ~165 dec/sec on stock CPU. 56/56 adversarial benchmark scenarios pass.
 
 I'll be candid about what JAK Shield is NOT today:
 

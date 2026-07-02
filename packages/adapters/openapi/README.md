@@ -4,7 +4,7 @@ Use [`jak-shield-actions.yaml`](./jak-shield-actions.yaml) to integrate JAK Shie
 
 ## What this gives your GPT
 
-Five action operations:
+Six action operations:
 
 | Operation | Use it for |
 |---|---|

@@ -74,7 +74,7 @@ Add this to your agent's system prompt so it uses JAK Shield consistently:
 
 ## What this is NOT
 
-- This adapter does NOT replicate JAK Shield's full MCP surface (20 `shield.*` tools + 24 connectors). It exposes the four most-useful operations for LangChain agents. For the full surface, run your agent through an MCP-native client (Cursor / Claude Desktop / OpenAI Agents SDK).
+- This adapter does NOT replicate JAK Shield's full MCP surface (37 `shield.*` tools + 13 connectors). It exposes the four most-useful operations for LangChain agents. For the full surface, run your agent through an MCP-native client (Cursor / Claude Desktop / OpenAI Agents SDK).
 - The `gate()` wrapper does not enforce capability tokens. If your environment requires single-use cryptographic authorization per tool call, see `shield.issue_capability_token` via the MCP surface.
 
 License: MIT.

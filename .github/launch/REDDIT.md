@@ -8,7 +8,7 @@ Three subs, three different angles. Read each sub's rules before posting. Reddit
 
 **Title:**
 
-> I open-sourced a security firewall for MCP tool calls — 12-language injection detection, taint tracking across calls, < 1 ms p95
+> I open-sourced a security firewall for MCP tool calls — 12-language injection detection, taint tracking across calls, ~10 ms p95 p95
 
 **Body:**
 
@@ -24,7 +24,7 @@ I spent the last few months building JAK Shield — an MCP-native gateway that s
 
 3. **Multi-stage injection detection across 13 non-English languages plus English.** Cyrillic confusables, base64-decoded payloads, HTML-comment-hidden instructions, Russian / Chinese / Hindi / Arabic all caught by separate detector stages.
 
-**Bench:** 45/45 adversarial scenarios pass. Repo includes the benchmark JSON, the runner, and a perf SLO check (p95 < 50 ms enforced in CI; actual measured ~2.3 ms).
+**Bench:** 56/56 adversarial scenarios pass. Repo includes the benchmark JSON, the runner, and a perf SLO check (p95 < 50 ms enforced in CI; actual measured ~10 ms p95).
 
 Open-source MIT. Works with Claude Desktop today via one command. Repo + install + docs: https://github.com/inbharatai/jak-shield
 
@@ -40,7 +40,7 @@ Happy to take adversarial inputs — if you can evade the detectors I'll fix and
 
 **Body:**
 
-TypeScript / pnpm monorepo. 32 packages. 130 tests. 45-scenario adversarial benchmark in CI.
+TypeScript / pnpm monorepo. 37 packages. 413 tests. 56-scenario adversarial benchmark in CI.
 
 The architectural decision I'd love feedback on: should the policy engine sit between the agent and the tool (where I put it) or between the LLM API and the agent? Most AI-security products go the second route (Lakera, NeMo). I argue the first is the right place because that's where capability is acquired — but I'm curious if anyone has a counter.
 
@@ -50,7 +50,7 @@ Engineering highlights:
 - Decisions are HMAC-signed (with key-rotation slot for `JAK_SHIELD_DECISION_HMAC_PREVIOUS`)
 - Boot-time refusal if `NODE_ENV=production` is set with a dev secret
 - Taint tracking via MinHash with 32-dim signatures, Jaccard threshold 0.30
-- All 130 tests run in < 5 s; full clean rebuild + tests + bench in < 90 s
+- All 413 tests run in < 5 s; full clean rebuild + tests + bench in < 90 s
 
 Repo: https://github.com/inbharatai/jak-shield
 
@@ -62,7 +62,7 @@ Honest part: no SOC 2, no pen-test, zero customers. Pre-customer by design — w
 
 **Title:**
 
-> Open-source attempt at filling the AI-agent security gap (MCP gateway, taint tracking, 20 attack-chain patterns)
+> Open-source attempt at filling the AI-agent security gap (MCP gateway, taint tracking, 19 attack-chain patterns)
 
 **Body:**
 

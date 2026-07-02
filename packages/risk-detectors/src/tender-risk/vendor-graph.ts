@@ -1,7 +1,6 @@
 /**
- * Vendor ownership / linkage graph — Phase 2 real engine.
+ * Vendor ownership / linkage graph — real engine, two layers.
  *
- * Two layers:
  *   1. LEXICAL cross-references from what the tender itself declares — bidder ↔
  *      EMD payee token overlap, and trusted-vendor corroboration. These run
  *      always (no external data needed).
@@ -13,9 +12,15 @@
  *      assessed — a tender scan never claims "no conflict" when the ownership
  *      graph was never queried.
  *
- * India's GST/MCA registries require authenticated API access (Phase 3); the
- * built-in stub provider returns `available: false` so the interface is real
- * and swap-in ready, while the gap stays visible.
+ * The injected provider is `getActiveCorporateRegistryProvider()` — a composite
+ * of every env-gated per-jurisdiction registry (UK Companies House, US SAM.gov,
+ * Brazil CNPJ/BrasilAPI, India MCA pluggable slot) plus the Open Corporates
+ * universal fallback. When none are enabled (or the master
+ * `SHIELD_CORPORATE_REGISTRY_ENABLE=0` is set, as in bench/CI), the composite is
+ * null and this layer emits `director-linkage-not-assessed` — never a fake
+ * "verified clean". India MCA has no official free public API, so it ships as a
+ * pluggable slot (`SHIELD_MCA_REGISTRY_URL`); until an aggregator URL is set it
+ * contributes nothing, keeping the gap visible rather than papering over it.
  */
 import type { CorporateRecord, RiskSignal, Watchlists } from '../shared/types.js';
 import type { ScanContext } from '../shared/registry.js';

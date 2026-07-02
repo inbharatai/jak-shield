@@ -41,20 +41,20 @@ JAK Shield is an **MCP-native security gateway**. Every AI tool call crosses it 
 |---|---|
 | `@jak-shield/shared` | Enums (`UserRole`, `RiskLevel`, `DecisionAction`, `ComplianceTag`), types, logger. Zero dependencies. |
 | `@jak-shield/core` | Tamper-evident decision signing, error classes, canonical JSON, AES-256-GCM field cipher, `assertSigningSecretReady()`. |
-| `@jak-shield/dlp` | PII detector v2 (28 types incl. SSN, Aadhaar, CPF, NRIC, IBAN, IMEI, crypto wallets), checksum validators (Luhn, Verhoeff, mod-97, ABA, mod-11), secrets detector, persistence redactor. |
+| `@jak-shield/dlp` | PII detector v2 (26 floor types incl. SSN, Aadhaar, CPF, NRIC, IBAN, IMEI, crypto wallets; + 4 NER-only types — PERSON_NAME, ORG_NAME, STREET_ADDRESS, MEDICAL_CONDITION — via the env-gated Presidio booster), 19 types carry checksum/format validators (Luhn, Verhoeff, mod-97, ABA, mod-11, NRIC, TFN, EIN-prefix, …), secrets detector, persistence redactor. |
 | `@jak-shield/prompt-shield` | Injection detector v2 (6 stages: standard, structural, unicode, encoding, spaced, multilingual). 80+ patterns across 13 non-English languages plus English + RAG poisoning + tool-name spoof + indirect injection + format-token attacks. |
-| `@jak-shield/policy-engine` | `decide()` orchestrator, deterministic rule set, RBAC, taint tracker (MinHash + n-gram), anomaly detector (EWMA + z-score + multi-window), attack-chain detector (20 patterns + data-flow), capability tokens, compliance signal detector. |
+| `@jak-shield/policy-engine` | `decide()` orchestrator, deterministic rule set, RBAC, taint tracker (MinHash + n-gram), anomaly detector (EWMA + z-score + multi-window), attack-chain detector (19 patterns + data-flow), capability tokens, compliance signal detector. |
 | `@jak-shield/openai-classifier` | Optional OpenAI risk classifier with 1.5s timeout, 60s decision cache, graceful degrade. Advisory only — never overrides a hard block. |
 | `@jak-shield/audit-log` | Audit logger with console + Prisma sinks. Auto-redacts PII before writing. |
 | `@jak-shield/approval-gateway` | Prisma schema + in-memory and Postgres approval queues. |
 | `@jak-shield/auth` | Signup/login, JWT cookies, API keys (sha256-hashed), invitations, per-tenant encrypted credential vault. |
 | `@jak-shield/observability` | In-process Prometheus metrics, token-bucket rate limiter, circuit breaker. |
 | `@jak-shield/connectors-*` | 13 protected connectors (filesystem, shell, gmail, github, supabase, postgres, browser, http, slack, sms, gdrive, webhook, social). |
-| `@jak-shield/mcp-server` | MCP stdio + HTTP transports, 20 `shield.*` tools, `evaluateAndMaybeExecute()`, per-tenant context propagation via AsyncLocalStorage. |
+| `@jak-shield/mcp-server` | MCP stdio + HTTP transports, 37 `shield.*` tools, `evaluateAndMaybeExecute()`, per-tenant context propagation via AsyncLocalStorage. |
 | `apps/api` | Fastify backend — REST API for dashboard, `/metrics` Prometheus endpoint, structured request logging, rate limiting, graceful shutdown. |
 | `apps/dashboard` | Next.js 15 dashboard — auth, approvals, audit search, analytics, team, API keys, credentials, billing. |
 | `apps/demo-agent` | Reference MCP client + scenario test runner. |
-| `bench/` | 45-scenario adversarial benchmark + perf benchmark (p50/p95/p99 + SLO guard at 50ms p95). |
+| `bench/` | 56-scenario adversarial benchmark (45 tool-call + 11 artifact) + perf benchmark (p50/p95/p99 + SLO guard at 50ms p95). |
 
 ---
 
@@ -67,7 +67,7 @@ For each tool call, `decide()` runs the stages below **in order**. Each stage ma
 3. **Input scan: injection** — 6-stage detector. HIGH-risk findings short-circuit to BLOCK.
 4. **Input scan: offensive cyber** — heuristic for malware-creation / credential-theft / DDoS / evasion. Down-weighted by defensive markers.
 5. **Taint check** — if any args field MinHash-matches (Jaccard ≥ 0.30) a prior UNTRUSTED tool output AND the current tool is a sensitive sink → require approval.
-6. **Cross-call attack-chain** — match recent tool-call sequence against 20 patterns; if matched, evaluate data-flow boost (output of step N appears in args of step N+1) and time-decay (5-min window), emit approval.
+6. **Cross-call attack-chain** — match recent tool-call sequence against 19 patterns; if matched, evaluate data-flow boost (output of step N appears in args of step N+1) and time-decay (5-min window), emit approval.
 7. **Soft rules** — `external-email-pii`, `production-deploy`, `payment`, `social-publish`, `filesystem-sandbox`, `browser-scrape`. Any return short-circuits.
 8. **PII / secrets scan** — multi-validator detector. Findings → REDACT decision with redacted args + compliance tags.
 9. **Anomaly** — burst (5/60s for destructive, 20/60s otherwise) + first-seen-destructive + z-score ≥ 3σ vs EWMA baseline.

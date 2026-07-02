@@ -44,7 +44,7 @@ cfg.mcpServers = {
       LOG_LEVEL: 'info',
       // Optional — uncomment & set to enable the AI risk classifier:
       // OPENAI_API_KEY: '',
-      // OPENAI_MODEL: 'gpt-5.4',
+      // OPENAI_MODEL: 'gpt-4o-mini',
     },
   },
 };

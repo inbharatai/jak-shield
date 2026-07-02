@@ -82,7 +82,7 @@ Plan (execute in order, stop at the first failure):
    Set these via the dashboard:
      DATABASE_URL=<reference variable from step 4's postgres service>
      SHIELD_MCP_HTTP_PORT=4101
-     SHIELD_HTTP_HOST=0.0.0.0
+     SHIELD_MCP_HTTP_HOST=0.0.0.0
      OPENAI_API_KEY=<my key, or leave blank>
      OPENAI_MODEL=gpt-4o-mini
      JAK_SHIELD_JWT_SECRET=<from my password manager, generated locally>
@@ -147,7 +147,7 @@ railway add --plugin postgresql
 # 4. Set env vars (generate secrets first via the node one-liner above)
 railway variables set \
   SHIELD_MCP_HTTP_PORT=4101 \
-  SHIELD_HTTP_HOST=0.0.0.0 \
+  SHIELD_MCP_HTTP_HOST=0.0.0.0 \
   NODE_ENV=production \
   SHIELD_AUTH_OPTIONAL=0 \
   SHIELD_DEFAULT_TENANT_ID=public \

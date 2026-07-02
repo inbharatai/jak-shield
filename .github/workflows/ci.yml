@@ -39,14 +39,17 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter @jak-shield/approval-gateway prisma generate
 
-      - name: Typecheck + build
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
         run: pnpm build
 
       - name: Run security test suite
         run: pnpm --filter @jak-shield/tests test
 
       - name: Run unit tests in workspaces
-        run: pnpm -r --filter '!@jak-shield/dashboard' test || true
+        run: pnpm -r --filter '!@jak-shield/dashboard' test
 
       - name: Run adversarial benchmark
         run: pnpm bench

@@ -33,7 +33,7 @@ JAK Shield is my attempt to fill the second gap.
 
 ## What it does
 
-JAK Shield is an MCP-native gateway. Every tool call from any MCP-compatible AI client passes through it. The gateway runs a deterministic 10-stage decision pipeline and emits one of five outcomes:
+JAK Shield is an MCP-native gateway. Every tool call from any MCP-compatible AI client passes through it. The gateway runs a deterministic 13-stage decision pipeline and emits one of five outcomes:
 
 1. **allow** — proceed to the real connector
 2. **block** — refuse, audit, return a `safe_alternative` suggestion
@@ -55,7 +55,7 @@ The pipeline order (which matters more than people think):
 10. Risk-class threshold
 11. (Optional) OpenAI classifier as advisor — never overrides a hard block
 
-Each stage emits structured evidence. The final decision carries a full evidence tree, an HMAC signature, and compliance hints. p95 latency end-to-end: ~2.3 ms.
+Each stage emits structured evidence. The final decision carries a full evidence tree, an HMAC signature, and compliance hints. p95 latency end-to-end: ~10 ms.
 
 ## Three pieces I'm proud of
 
@@ -123,7 +123,7 @@ I'm going to write this section the way I wish every security product wrote it.
 
 **Zero customers.** That's both the honest truth and a feature: I wanted the code in the open before I tried to sell anything.
 
-**Pre-customer benchmarks.** The 45-scenario adversarial benchmark in the repo is one I wrote myself. Passing your own homework isn't a benchmark — it's a regression suite. The first thing I want from the community is novel adversarial inputs that evade the current detectors.
+**Pre-customer benchmarks.** The 56-scenario adversarial benchmark in the repo is one I wrote myself. Passing your own homework isn't a benchmark — it's a regression suite. The first thing I want from the community is novel adversarial inputs that evade the current detectors.
 
 ## What I'd love from the community
 

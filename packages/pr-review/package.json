@@ -1,6 +1,6 @@
 {
   "name": "@jak-shield/pr-review",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "JAK Shield GitHub PR risk-review CLI + Action — scans PR added lines with the code-risk pack and posts a signed review comment.",

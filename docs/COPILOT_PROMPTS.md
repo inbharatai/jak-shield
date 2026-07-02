@@ -15,7 +15,7 @@ A catalog of prompts you can hand to GitHub Copilot, Cursor, Claude Code, Cline,
 | 2 | [Publish to Smithery](./PUBLISH_TO_SMITHERY.md) | 1 min | One-click install for every MCP client |
 | 3 | [Repo hardening](#5-repo-hardening) | 2 min | Dependabot + CODEOWNERS + branch protection |
 | 4 | [Submit to Glama](#3-submit-to-glama-unblocks-the-awesome-mcp-pr) | 2 min | Unblocks the awesome-mcp-servers PR badge |
-| 5 | [npm publish all packages](#2-npm-publish-32-packages-real-publish-needs-your-2fa) | 10 min | Makes `npm i @jak-shield/...` work |
+| 5 | [npm publish all packages](#2-npm-publish-37-packages-real-publish-needs-your-2fa) | 10 min | Makes `npm i @jak-shield/...` work |
 | 6 | [Submit to MCP.so](#4-submit-to-mcpso) | 2 min | Second MCP discovery registry |
 | 7 | [Deploy HTTP transport](#6-deploy-http-transport-to-railway) | 5 min | Gives Smithery's HTTP form a real URL |
 | 8 | [Record real demo GIF](#7-record-real-screen-demo) | 5 min | Replaces the SVG-rendered demo |
@@ -51,7 +51,7 @@ and stop. Do not modify any files. Do not push to git.
 
 ---
 
-## 2. npm publish 32 packages (real publish needs your 2FA)
+## 2. npm publish 37 packages (real publish needs your 2FA)
 
 **What:** Publish all `@jak-shield/*` packages to npm so `npx @jak-shield/mcp-server` works.
 
@@ -81,7 +81,7 @@ Publish my @jak-shield/* packages to npm. Run these steps in order:
 
 4. DRY RUN — never skip this:
      node scripts/publish-all.mjs --dry-run
-   Show me the printed plan (32 packages in topo order, no surprises).
+   Show me the printed plan (37 packages in topo order, no surprises).
    STOP after the dry-run output. Do NOT run the real publish until I
    explicitly say "go".
 

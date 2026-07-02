@@ -52,7 +52,7 @@ satisfies an auditor's evidence ask:
 - ✅ Audit-log redaction of PII before persistence (`packages/dlp/src/persistence-redactor.ts`)
 
 ### CC7.1 — System Operations — Detection of New Vulnerabilities
-- ✅ Adversarial benchmark in CI (`bench/run-bench.mjs` — 45 scenarios)
+- ✅ Adversarial benchmark in CI (`bench/run-bench.mjs` — 56 scenarios)
 - ⏳ Dependabot alerts — **enable in Settings → Security analysis** (Row 2 of `LAUNCH_STATUS.md`)
 - ⏳ Secret scanning + push protection — **enable in Settings → Security analysis**
 - ⏳ CodeQL or equivalent SAST — to be added to CI
@@ -81,7 +81,7 @@ satisfies an auditor's evidence ask:
 - ⏳ Multi-region failover — not in scope until needed by a customer
 
 ### C1.1 — Confidentiality — Identification and Protection
-- ✅ PII detection across 28 types with cryptographic checksum validators
+- ✅ PII detection across 26 floor types (+ 4 NER-only types via the Presidio booster) with cryptographic/format checksum validators
 - ✅ Redaction at the persistence boundary (audit log) and the transmission boundary (DLP scan on output)
 - ✅ Compliance hints (PCI / HIPAA / GDPR / SOX / FERPA / DPDP / CCPA) with citations + disclaimer
 
@@ -91,7 +91,7 @@ satisfies an auditor's evidence ask:
 
 ### Processing Integrity — Quality Assurance
 - ✅ 164 tests passing (`pnpm -r test`)
-- ✅ 45-scenario adversarial bench in CI (`pnpm bench`)
+- ✅ 56-scenario adversarial bench in CI (`pnpm bench`)
 - ✅ Performance regression check (`bench/perf-bench.mjs` — 50ms p95 SLO)
 - ✅ All decisions HMAC-signed with key rotation; tampering invalidates signature (regression-tested)
 

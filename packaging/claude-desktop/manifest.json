@@ -32,7 +32,7 @@
     "openai_model": {
       "type": "string",
       "title": "OpenAI model",
-      "default": "gpt-5.4",
+      "default": "gpt-4o-mini",
       "required": false
     },
     "field_encryption_key": {

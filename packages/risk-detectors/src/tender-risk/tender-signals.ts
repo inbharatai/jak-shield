@@ -1,14 +1,18 @@
 /**
- * Tender-risk signals — the heart of the Phase 1 procurement use case.
- * Detects: short submission window, EMD to a private account, over-specific /
- * tailored eligibility, department vs contact-domain mismatch, recently-edited
- * PDF metadata, round-figure estimated value, single-bidder lexical shape, and
- * urgency in deadline language. All signals carry confidence + validators so a
- * reviewer can see exactly what fired.
+ * Tender-risk signals — lexical procurement-fraud signals that run on every
+ * tender scan with no external data needed. Detects: short submission window,
+ * EMD to a private account, over-specific / tailored eligibility, department vs
+ * contact-domain mismatch, recently-edited PDF metadata, round-figure estimated
+ * value, single-bidder lexical shape, and urgency in deadline language. All
+ * signals carry confidence + validators so a reviewer can see exactly what fired.
  *
- * HONESTY NOTE: vendor ownership graphs + historical bid collusion are Phase 2
- * (see vendor-graph.ts / bid-patterns.ts stubs). Phase 1 will under-detect
- * revolving-door conflicts; conflict-signals.ts gives partial lexical coverage.
+ * Companion engines (both real, not stubs): `vendor-graph.ts` adds lexical
+ * cross-references always + corporate-registry director linkage when a
+ * `CorporateRegistryProvider` is injected (honestly NOT-ASSESSED otherwise);
+ * `bid-patterns.ts` adds per-tenant historical bid-collusion detection that
+ * accumulates over time (weight-0 "bid-history-accumulating" on first scan,
+ * never a false "no-collusion"). `conflict-signals.ts` gives lexical
+ * revolving-door coverage when no registry is configured.
  */
 import type { RiskSignal } from '../shared/types.js';
 import type { TenderDescriptor } from './tender-parser.js';

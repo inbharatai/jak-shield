@@ -18,6 +18,8 @@ Required everywhere:
 | `DATABASE_URL` | Postgres connection string. |
 | `JAK_SHIELD_FIELD_KEY` | 64-hex-char AES-256-GCM master key for at-rest encryption. **Generate once and store in your secrets manager.** |
 | `JAK_SHIELD_JWT_SECRET` | Random ≥32-char string. Rotate annually. |
+| `JAK_SHIELD_DECISION_HMAC` | HMAC-SHA256 secret signing every `PolicyDecision` (and `RiskCase`). Required in production — `assertSigningSecretReady()` refuses to boot otherwise. |
+| `JAK_SHIELD_DECISION_HMAC_PREVIOUS` | Previous secret during rotation; verification accepts either for one rotation window. |
 | `JAK_SHIELD_COOKIE_SECRET` | Random ≥32-char string. |
 
 Recommended:
@@ -25,7 +27,7 @@ Recommended:
 | Variable | Purpose |
 |---|---|
 | `OPENAI_API_KEY` | Enables the AI risk classifier. System still works if unset. |
-| `OPENAI_MODEL` | Default `gpt-5.4`; pin to whatever your org uses. |
+| `OPENAI_MODEL` | Default `gpt-4o-mini`; pin to whatever your org uses. |
 | `OPENAI_TIMEOUT_MS` | Default 1500 — classifier abandoned past this. |
 | `SHIELD_DASHBOARD_URL` | Public dashboard URL (used in invite emails). |
 | `SHIELD_CORPORATE_DOMAINS` | Comma-separated list of "internal" email domains. |

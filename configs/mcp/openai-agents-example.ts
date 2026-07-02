@@ -15,7 +15,7 @@ const client = new OpenAI();
 
 async function main() {
   const response = await client.responses.create({
-    model: process.env.OPENAI_MODEL ?? 'gpt-5.4',
+    model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
     input: 'Write a short greeting to demo@example.com via Gmail.',
     tools: [
       {

@@ -10,7 +10,7 @@ Hey 👋 — JAK Shield is here because every AI agent in 2026 can send email, q
 
 ## Alternative 4-sentence version
 
-JAK Shield exists because I got tired of watching agents call shell, postgres, and gmail without anyone checking what they're about to do. The MCP-native gateway here intercepts every tool call, runs it through a deterministic policy engine + PII / injection / taint scanners, and either allows, blocks, redacts, or asks for human approval — and v0.2 added "block override with heightened scrutiny" so when you do override a block, JAK Shield doesn't just stand down, it tightens its thresholds and watches more closely. The code is MIT, the rules are readable, and the bench is 45/45. Tell me what brought you here, what you're trying to protect, and what tool call you wish someone had stopped last week.
+JAK Shield exists because I got tired of watching agents call shell, postgres, and gmail without anyone checking what they're about to do. The MCP-native gateway here intercepts every tool call, runs it through a deterministic policy engine + PII / injection / taint scanners, and either allows, blocks, redacts, or asks for human approval — and v0.2 added "block override with heightened scrutiny" so when you do override a block, JAK Shield doesn't just stand down, it tightens its thresholds and watches more closely. The code is MIT, the rules are readable, and the bench is 56/56. Tell me what brought you here, what you're trying to protect, and what tool call you wish someone had stopped last week.
 
 ## Notes for posting
 
