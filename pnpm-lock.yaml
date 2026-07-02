@@ -743,6 +743,9 @@ importers:
 
   tests:
     dependencies:
+      '@jak-shield/api':
+        specifier: workspace:*
+        version: link:../apps/api
       '@jak-shield/approval-gateway':
         specifier: workspace:*
         version: link:../packages/approval-gateway

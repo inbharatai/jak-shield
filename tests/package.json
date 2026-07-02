@@ -17,7 +17,8 @@
     "@jak-shield/approval-gateway": "workspace:*",
     "@jak-shield/mcp-server": "workspace:*",
     "@jak-shield/connectors-bundle": "workspace:*",
-    "@jak-shield/connectors-registry": "workspace:*"
+    "@jak-shield/connectors-registry": "workspace:*",
+    "@jak-shield/api": "workspace:*"
   },
   "devDependencies": {
     "vitest": "^2.1.8",
