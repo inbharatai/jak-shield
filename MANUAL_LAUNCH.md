@@ -54,7 +54,7 @@ grep -n -i "security" README.md | head -20
 ```
 
 ```markdown
-- [JAK Shield](https://github.com/inbharatai/jak-shield) 🛡️ — Universal security gateway for AI agents. Sits between any MCP client (Claude Desktop, Cursor, VS Code, Cline, Windsurf, Zed, Continue, OpenAI Agents SDK) and the real tools the agent calls. Blocks destructive actions, redacts 28 PII types with cryptographic checksum validators (Luhn / Verhoeff / mod-97 IBAN / ABA / mod-11 NHS / CPF / CNPJ / SIN / NRIC / TFN / EIN / SWIFT / Bitcoin / Ethereum), detects prompt injection across 6 stages and 13 non-English languages plus English baseline, tracks taint across calls with MinHash + n-gram fingerprinting, requires human approval, HMAC-signed decisions with key rotation, scoped capability tokens, regulatory hints (PCI / HIPAA / GDPR / SOX / FERPA / DPDP / CCPA). 45-scenario adversarial benchmark in CI. MIT, TypeScript.
+- [JAK Shield](https://github.com/inbharatai/jak-shield) 🛡️ — Universal security gateway for AI agents. Sits between any MCP client (Claude Desktop, Cursor, VS Code, Cline, Windsurf, Zed, Continue, OpenAI Agents SDK) and the real tools the agent calls. Blocks destructive actions, redacts 26 PII floor types (+4 NER-only via the Presidio booster) with checksum validators (Luhn / Verhoeff / mod-97 IBAN / ABA / mod-11 NHS / CPF / CNPJ / SIN / NRIC / TFN / EIN / SWIFT / Bitcoin / Ethereum), detects prompt injection across 6 stages and 13 non-English languages plus English baseline, tracks taint across calls with MinHash + n-gram fingerprinting, requires human approval, HMAC-signed decisions with key rotation, scoped capability tokens, regulatory hints (PCI / HIPAA / GDPR / SOX / FERPA / DPDP / CCPA). 56-scenario adversarial benchmark in CI. MIT, TypeScript.
 ```
 
 ```bash
@@ -88,8 +88,8 @@ Adds defense-in-depth to the MCP tool-call boundary:
 - Short-lived, single-use, scope-bound capability tokens (HMAC-signed JWT)
 - HMAC-SHA256 signed decisions with key rotation
 - Regulatory hints (PCI / HIPAA / GDPR / SOX / FERPA / DPDP / CCPA) with citations + disclaimer (not legal advice)
-- 45-scenario adversarial benchmark in CI passing 45/45
-- p95 evaluation latency 0.64 ms on a developer laptop
+- 56-scenario adversarial benchmark in CI passing 56/56
+- p95 evaluation latency ~10 ms on a typical loaded dev host (under the 50 ms SLO)
 
 Repo: https://github.com/inbharatai/jak-shield
 License: MIT

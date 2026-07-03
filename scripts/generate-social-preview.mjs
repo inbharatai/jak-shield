@@ -64,7 +64,7 @@ const wrappedSvg = svg.match(/viewBox="0 0 1280 640"/)
     <g transform="translate(${-vbX} ${-vbY})">${innerSvg}</g>
   </g>
   <text x="640" y="600" font-family="ui-monospace, Consolas, Menlo, monospace" font-size="18" text-anchor="middle" fill="#7c93ff" opacity="0.85">
-    github.com/inbharatai/jak-shield  ·  MIT  ·  MCP-native  ·  164 tests passing  ·  45/45 adversarial bench
+    github.com/inbharatai/jak-shield  ·  MIT  ·  MCP-native  ·  413 tests passing  ·  56/56 adversarial bench
   </text>
 </svg>`;
 

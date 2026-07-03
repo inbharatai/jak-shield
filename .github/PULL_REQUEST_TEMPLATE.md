@@ -21,8 +21,8 @@ Related to #
 
 ## Tests
 
-- [ ] `pnpm -r --filter '!@jak-shield/dashboard' test` — **all 147+ passing**
-- [ ] `pnpm bench` — **45/45 (no regressions)**
+- [ ] `pnpm -r --filter '!@jak-shield/dashboard' test` — **all 413+ passing**
+- [ ] `pnpm bench` — **56/56 (no regressions)**
 - [ ] `node bench/perf-bench.mjs` — **p95 < 50 ms**
 - [ ] Added new test(s) covering this change *(required for new code paths)*
 - [ ] Added a scenario in `bench/scenarios.json` *(required for new detectors)*

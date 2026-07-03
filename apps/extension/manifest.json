@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JAK Shield — Universal AI Firewall",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Scan URLs + page text for scams, phishing, and risky content before harm. A browser surface for the JAK Shield universal risk detector — verdicts are signed server-side and surfaced here.",
   "permissions": ["storage", "activeTab", "webNavigation", "scripting", "tabs"],
   "host_permissions": ["<all_urls>"],

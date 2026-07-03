@@ -90,7 +90,7 @@ satisfies an auditor's evidence ask:
 - ⏳ Privacy policy / DPA template — needed before first regulated customer
 
 ### Processing Integrity — Quality Assurance
-- ✅ 164 tests passing (`pnpm -r test`)
+- ✅ 413 tests passing (`pnpm -r test`)
 - ✅ 56-scenario adversarial bench in CI (`pnpm bench`)
 - ✅ Performance regression check (`bench/perf-bench.mjs` — 50ms p95 SLO)
 - ✅ All decisions HMAC-signed with key rotation; tampering invalidates signature (regression-tested)
