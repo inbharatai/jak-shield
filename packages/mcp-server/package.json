@@ -18,7 +18,8 @@
     "dev": "tsc -p tsconfig.json --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev:stdio": "tsc -p tsconfig.json && node dist/stdio.js",
-    "dev:http": "tsc -p tsconfig.json && node dist/http.js"
+    "dev:http": "tsc -p tsconfig.json && node dist/http.js",
+    "test": "vitest run"
   },
   "dependencies": {
     "@jak-shield/shared": "workspace:*",
@@ -37,7 +38,8 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.6"
   },
   "license": "MIT",
   "author": {

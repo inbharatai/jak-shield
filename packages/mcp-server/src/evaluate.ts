@@ -15,6 +15,22 @@ export interface EvaluateOptions {
   approvalThreshold?: RiskLevel;
   /** Env-var names this tool needs from the per-tenant credential vault. */
   requiredCredentials?: string[];
+  /**
+   * Whether to execute the registered connector when the decision is ALLOW or
+   * REDACT. Default `true` (the proxy path: evaluate-then-execute, return
+   * `{ decision, result }`).
+   *
+   * Set `false` for read-only callers — `shield.evaluate_tool_call`,
+   * `shield.explain_decision`, `shield.rewrite_safe_action`, and `apps/api
+   * /evaluate` when `execute` is false — so evaluating/explaining a planned
+   * call returns the decision WITHOUT triggering the real tool's side effects
+   * (filesystem writes, DB calls, sent emails). Returns `{ decision }` only.
+   *
+   * This is distinct from the REQUIRES_APPROVAL path, which always enqueues
+   * the approval record (part of the verdict semantics) regardless of this
+   * flag.
+   */
+  enableExecution?: boolean;
 }
 
 const DEFAULT_TENANT_ID = process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
@@ -153,6 +169,13 @@ export async function evaluateAndMaybeExecute(
     }
     case DecisionAction.REDACT:
     case DecisionAction.ALLOW: {
+      // Decision-only mode: return the verdict without running the connector,
+      // so read-only tools (evaluate_tool_call / explain_decision /
+      // rewrite_safe_action) and apps/api /evaluate with execute:false never
+      // trigger the real tool's side effects (file writes, DB calls, emails).
+      if (options.enableExecution === false) {
+        return { decision };
+      }
       const tool = getConnectorTool(req.toolName);
       if (!tool) {
         return {

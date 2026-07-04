@@ -20,7 +20,7 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
     const ctx = makeContext(body.context ?? {});
     const { decision, result } = await evaluateAndMaybeExecute(
       { toolName: body.tool_name, args: body.args ?? {}, context: ctx },
-      {},
+      { enableExecution: body.execute === true },
     );
     if (!body.execute) return { decision: decisionToJson(decision) };
     return { decision: decisionToJson(decision), result };

@@ -109,7 +109,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const { tool_name, args, context } = input as { tool_name: string; args: Record<string, unknown>; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(context));
-      const { decision } = await evaluateAndMaybeExecute({ toolName: tool_name, args: args ?? {}, context: ctx }, { });
+      const { decision } = await evaluateAndMaybeExecute({ toolName: tool_name, args: args ?? {}, context: ctx }, { enableExecution: false });
       return decisionToJson(decision);
     },
   },
@@ -266,7 +266,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { tool_name: string; args: Record<string, unknown>; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      const { decision } = await evaluateAndMaybeExecute({ toolName: i.tool_name, args: i.args ?? {}, context: ctx }, {});
+      const { decision } = await evaluateAndMaybeExecute({ toolName: i.tool_name, args: i.args ?? {}, context: ctx }, { enableExecution: false });
       return {
         original: { tool_name: i.tool_name, args: scanAndRedactObject(i.args ?? {}).redacted },
         decision: decisionToJson(decision),
@@ -318,7 +318,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { tool_name: string; args: Record<string, unknown>; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      const { decision } = await evaluateAndMaybeExecute({ toolName: i.tool_name, args: i.args ?? {}, context: ctx }, {});
+      const { decision } = await evaluateAndMaybeExecute({ toolName: i.tool_name, args: i.args ?? {}, context: ctx }, { enableExecution: false });
       return {
         action: decision.action,
         rule: decision.rule,
