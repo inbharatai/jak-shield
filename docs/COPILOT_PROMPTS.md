@@ -17,9 +17,8 @@ A catalog of prompts you can hand to GitHub Copilot, Cursor, Claude Code, Cline,
 | 4 | [Submit to Glama](#3-submit-to-glama-unblocks-the-awesome-mcp-pr) | 2 min | Unblocks the awesome-mcp-servers PR badge |
 | 5 | [npm publish all packages](#2-npm-publish-37-packages-real-publish-needs-your-2fa) | 10 min | Makes `npm i @jak-shield/...` work |
 | 6 | [Submit to MCP.so](#4-submit-to-mcpso) | 2 min | Second MCP discovery registry |
-| 7 | [Deploy HTTP transport](#6-deploy-http-transport-to-railway) | 5 min | Gives Smithery's HTTP form a real URL |
-| 8 | [Record real demo GIF](#7-record-real-screen-demo) | 5 min | Replaces the SVG-rendered demo |
-| 9 | [Cross-post launch content](#8-cross-post-launch-content) | 15 min | Show HN + Reddit + dev.to |
+| 7 | [Record real demo GIF](#6-record-real-screen-demo) | 5 min | Replaces the SVG-rendered demo |
+| 8 | [Cross-post launch content](#7-cross-post-launch-content) | 15 min | Show HN + Reddit + dev.to |
 
 ---
 
@@ -229,49 +228,7 @@ Stop after step 5 and tell me what's left for me to click.
 
 ---
 
-## 6. Deploy HTTP transport to Railway
-
-**What:** Run JAK Shield as a hosted HTTP MCP gateway so Smithery's HTTP form (or anyone wanting a remote MCP) has a real URL.
-
-**Prereqs:** Railway account, `railway` CLI installed and authenticated.
-
-**Prompt:**
-
-```
-Deploy the JAK Shield HTTP transport to Railway. Steps:
-
-1. cd "C:\Users\reetu\Desktop\jak shield"
-2. railway login                          # if needed
-3. railway init                            # name: jak-shield-mcp
-4. railway add postgresql                  # for audit log + approvals
-5. railway up                              # builds + deploys
-
-   The Dockerfile is `Dockerfile.mcp` at the repo root (already exists).
-   `railway.json` points Railway at it automatically.
-
-6. railway domain                          # generates a *.up.railway.app
-7. Set env vars via Railway dashboard (the CLI flow is finicky):
-     OPENAI_API_KEY=<your-key-or-blank>
-     JAK_SHIELD_JWT_SECRET=<generate: openssl rand -hex 32>
-     JAK_SHIELD_DECISION_HMAC=<generate: openssl rand -hex 32>
-     JAK_SHIELD_FIELD_KEY=<generate: openssl rand -hex 32>
-     NODE_ENV=production
-
-8. After deploy is live, smoke-test:
-     curl -s https://<railway-domain>/health
-   Expected: { "ok": true, "version": "0.4.0" }
-
-9. Report the URL. I'll update the README install section.
-
-Do not commit secrets to the repo. Do not push to git unless I ask.
-Do not enable a custom domain — I'll do that separately.
-```
-
-**Success criteria:** `curl https://<railway-domain>/health` returns `{ "ok": true }` and the audit log endpoint accepts a test write.
-
----
-
-## 7. Record real screen demo
+## 6. Record real screen demo
 
 **What:** Replace the SVG-rendered demo GIF with a real screen recording of JAK Shield blocking a tool call inside Claude Desktop.
 
@@ -308,7 +265,7 @@ Do not push to git. Do not commit the GIF without me reviewing it first.
 
 ---
 
-## 8. Cross-post launch content
+## 7. Cross-post launch content
 
 **What:** Share JAK Shield to Show HN, Reddit, dev.to, and Medium so people can find it.
 
@@ -359,7 +316,7 @@ Do not create accounts. Do not solve CAPTCHAs.
 
 ---
 
-## 9. Pin v0.4.0 release as Latest on repo home
+## 8. Pin v0.4.0 release as Latest on repo home
 
 **What:** Make v0.4.0 the prominent "Latest release" widget on the repo homepage.
 
@@ -380,7 +337,7 @@ Verify by opening https://github.com/inbharatai/jak-shield — the green
 
 ---
 
-## 10. Set up GitHub Sponsors
+## 9. Set up GitHub Sponsors
 
 **What:** Enable the "Sponsor" button on the repo homepage so people can fund the project.
 
@@ -406,7 +363,7 @@ create an account.
 
 ---
 
-## 11. Add a Dockerfile + Docker Compose smoke test
+## 10. Add a Dockerfile + Docker Compose smoke test
 
 **What:** Ensure the `docker-compose up -d` path in the README actually works for a new user.
 
@@ -436,7 +393,7 @@ Do not commit any changes.
 
 ---
 
-## 12. Set up a custom domain (optional, for jakshield.ai → repo)
+## 11. Set up a custom domain (optional, for jakshield.ai → repo)
 
 **What:** Buy `jakshield.ai` (or similar) and point it at the repo or a landing page.
 

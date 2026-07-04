@@ -682,7 +682,6 @@ JAK Shield is free and open-source. If your company benefits, [sponsor](https://
 |---|---|
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | The engine, end to end |
 | [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) | Render · Fly · Vercel · Docker · k8s |
-| [`docs/DEPLOY_TO_RAILWAY.md`](./docs/DEPLOY_TO_RAILWAY.md) | Railway one-click deploy |
 | [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md) | Honest SOC 2 readiness roadmap |
 | [`docs/PUBLISH_TO_SMITHERY.md`](./docs/PUBLISH_TO_SMITHERY.md) | Smithery `.mcpb` publishing |
 | [`docs/COPILOT_PROMPTS.md`](./docs/COPILOT_PROMPTS.md) | Copy-paste prompts for Claude / Cursor / Copilot |

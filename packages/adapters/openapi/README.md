@@ -19,7 +19,7 @@ Six action operations:
 
 1. **Deploy JAK Shield** somewhere with a public HTTPS URL. Easiest paths:
    - `docker-compose up -d` then put it behind a Cloudflare Tunnel for a free URL
-   - Push to Railway / Render / Fly (Docker config in repo root)
+   - Push to Render / Fly (Docker config in repo root)
 
 2. **Create an API key** in your JAK Shield dashboard. Note the `jks_...` value (shown once).
 
