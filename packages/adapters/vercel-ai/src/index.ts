@@ -117,7 +117,7 @@ export function jakShieldTools(shield: JakShieldClient): Record<string, Tool> {
         'evidence tree, HMAC signature, and compliance hints. CALL THIS ' +
         'BEFORE running any tool that touches external systems, PII, ' +
         'databases, or shell commands.',
-      parameters: z.object({
+      inputSchema: z.object({
         tool_name: z.string().describe('MCP tool name (e.g. gmail.send_email)'),
         args: z.record(z.unknown()).default({}),
       }),
@@ -126,10 +126,10 @@ export function jakShieldTools(shield: JakShieldClient): Record<string, Tool> {
 
     jak_shield_scan: tool({
       description:
-        'Defense-in-depth scan of a string for PII (28 types with cryptographic ' +
+        'Defense-in-depth scan of a string for PII (27 types with cryptographic ' +
         'validators), secrets, and prompt injection across 13 non-English ' +
         'languages and 6 detection stages.',
-      parameters: z.object({ text: z.string() }),
+      inputSchema: z.object({ text: z.string() }),
       execute: async ({ text }) => shield.scan(text),
     }),
 
@@ -137,7 +137,7 @@ export function jakShieldTools(shield: JakShieldClient): Record<string, Tool> {
       description:
         'Redact PII and secrets from a string or JSON object. Use BEFORE ' +
         'posting any potentially-sensitive payload to an external service.',
-      parameters: z.object({
+      inputSchema: z.object({
         text: z.string().optional(),
         object: z.record(z.unknown()).optional(),
       }),
@@ -149,7 +149,7 @@ export function jakShieldTools(shield: JakShieldClient): Record<string, Tool> {
         'Tag a planned tool call with regulatory hints (PCI / HIPAA / GDPR / ' +
         'CCPA / SOX / FERPA / DPDP). These are TRIAGE SIGNALS — not legal ' +
         'compliance determinations. Always surface the returned disclaimer.',
-      parameters: z.object({
+      inputSchema: z.object({
         tool_name: z.string(),
         args: z.record(z.unknown()).default({}),
       }),
@@ -165,8 +165,9 @@ export function jakShieldTools(shield: JakShieldClient): Record<string, Tool> {
  * JAK Shield first. If the decision is `block` or `requires_approval`, the
  * wrapped tool throws. If `redact`, the tool runs with redacted args.
  */
-// `Tool` from `ai` is generic over its parameters + result; we keep it broad here.
-type AnyTool = Tool<z.ZodTypeAny, unknown>;
+// `Tool` from `ai` v5 is generic over the parsed INPUT + OUTPUT types (not the
+// schema type, as in v4). We keep it broad here so `gate()` can wrap any tool.
+type AnyTool = Tool<any, any>;
 
 export function gate<T extends AnyTool>(
   inner: T,
@@ -175,7 +176,7 @@ export function gate<T extends AnyTool>(
 ): AnyTool {
   return tool({
     description: `[JAK Shield-gated] ${inner.description ?? ''}`,
-    parameters: inner.parameters,
+    inputSchema: inner.inputSchema,
     execute: async (args: Record<string, unknown>, opts) => {
       const { decision } = await shield.evaluate(toolName, args);
       if (decision.action === 'block') {
