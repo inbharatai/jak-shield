@@ -4,7 +4,21 @@ All notable changes to JAK Shield are documented here. Format follows [Keep a Ch
 
 ## [Unreleased]
 
-_No unreleased changes. Latest release is [0.4.0]._
+### Fixed
+- **policy-engine:** risk-detector bridge now attaches compliance tags to BLOCK / REQUIRES_APPROVAL decisions. The tags were computed from `riskFindings` then dropped on the floor; they now flow through `signDecision()` and are HMAC-covered (regression-tested: flipping `compliance` invalidates the signature).
+- **deps:** closed 31 of 32 known Dependabot CVEs via `pnpm.overrides` + direct upgrades (vitest 2→3 critical, all high/moderate). The one remaining is a `@ai-sdk/provider-utils` LOW with no upstream patch — surfaced, not hidden. SheetJS `xlsx` moved to the SheetJS CDN tarball (npm caps at 0.18.5; API-compatible).
+
+### Added
+- **lint gate:** a real, enforced ESLint pass — `eslint . --ext .ts,.tsx --max-warnings=0` is the root `lint` script (was the no-op `turbo run lint`) and runs in CI between typecheck and build. All 31 prior violations fixed (2 `as never` error casts, 11 `no-console` in CLI/example entry points, 18 unused imports/vars).
+- **tests:** real behavior tests for four previously-untested security-critical packages — `auth` (bcrypt + JWT session + RBAC scopes), `audit-log` (PII redaction on persistence, query filters, sink-failure swallowed), `approval-gateway` (in-memory queue lifecycle + expiry), `openai-classifier` (cache TTL/expiry, graceful degrade, cache short-circuit proven without network). +39 tests (413 → 464). No mocks of the unit under test.
+
+### Changed
+- Vercel AI SDK adapter migrated `ai` v4 → v5 (`parameters` → `inputSchema`, `Tool<any, any>` generic).
+
+### Still honest gaps (not fixed here)
+- `mcp-server` and the connectors other than `social` have no dedicated unit tests (exercised by the integration suite only).
+- 1 LOW CVE with no upstream patch remains.
+- No SOC 2 / pentest / customer reference (pre-customer, by design).
 
 ## [0.4.0] — 2026-07-02
 

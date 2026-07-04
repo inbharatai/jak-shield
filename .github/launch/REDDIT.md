@@ -40,7 +40,7 @@ Happy to take adversarial inputs — if you can evade the detectors I'll fix and
 
 **Body:**
 
-TypeScript / pnpm monorepo. 37 packages. 413 tests. 56-scenario adversarial benchmark in CI.
+TypeScript / pnpm monorepo. 37 packages. 464 tests. 56-scenario adversarial benchmark in CI.
 
 The architectural decision I'd love feedback on: should the policy engine sit between the agent and the tool (where I put it) or between the LLM API and the agent? Most AI-security products go the second route (Lakera, NeMo). I argue the first is the right place because that's where capability is acquired — but I'm curious if anyone has a counter.
 
@@ -50,7 +50,7 @@ Engineering highlights:
 - Decisions are HMAC-signed (with key-rotation slot for `JAK_SHIELD_DECISION_HMAC_PREVIOUS`)
 - Boot-time refusal if `NODE_ENV=production` is set with a dev secret
 - Taint tracking via MinHash with 32-dim signatures, Jaccard threshold 0.30
-- All 413 tests run in < 5 s; full clean rebuild + tests + bench in < 90 s
+- All 464 tests run in < 5 s; full clean rebuild + tests + bench in < 90 s
 
 Repo: https://github.com/inbharatai/jak-shield
 

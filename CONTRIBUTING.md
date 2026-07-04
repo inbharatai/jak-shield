@@ -9,7 +9,7 @@ git clone https://github.com/inbharatai/jak-shield.git
 cd jak-shield
 pnpm install
 pnpm build
-pnpm test                # 413 unit + security tests
+pnpm test                # 464 unit + security tests
 pnpm bench               # 56-scenario adversarial benchmark
 node bench/perf-bench.mjs # p95 latency check (SLO 50ms)
 ```
@@ -83,7 +83,7 @@ Use [`.github/ISSUE_TEMPLATE/bug_report.md`](./.github/ISSUE_TEMPLATE/bug_report
 
 ## Pull-request checklist
 
-- [ ] All 413 existing tests still pass (`pnpm -r --filter '!@jak-shield/dashboard' test`)
+- [ ] All 464 existing tests still pass (`pnpm -r --filter '!@jak-shield/dashboard' test`)
 - [ ] Adversarial bench still 56/56 (`pnpm bench`)
 - [ ] Perf SLO still under 50ms p95 (`node bench/perf-bench.mjs`)
 - [ ] New code paths covered by at least one test
