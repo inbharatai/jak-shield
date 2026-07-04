@@ -20,7 +20,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { UserRole, ToolRiskClass, DecisionAction } from '@jak-shield/shared';
-import type { ToolCallContext, ToolExecutionResult, PolicyDecision } from '@jak-shield/shared';
+import type { ToolCallContext, ToolExecutionResult } from '@jak-shield/shared';
 import { evaluateAndMaybeExecute } from '../evaluate.js';
 import { registerConnectorTool, clearConnectorRegistry, defineTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
