@@ -8,7 +8,7 @@
     "dev": "turbo run dev --parallel",
     "test": "turbo run test",
     "test:unit": "vitest run",
-    "lint": "turbo run lint",
+    "lint": "eslint . --ext .ts,.tsx --max-warnings=0",
     "typecheck": "turbo run typecheck",
     "db:generate": "pnpm --filter @jak-shield/approval-gateway prisma generate",
     "db:migrate": "pnpm --filter @jak-shield/approval-gateway prisma migrate dev",
@@ -23,6 +23,9 @@
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^22.10.7",
+    "@typescript-eslint/eslint-plugin": "^8.62.1",
+    "@typescript-eslint/parser": "^8.62.1",
+    "eslint": "^8.57.1",
     "gif-encoder-2": "^1.0.5",
     "pngjs": "^7.0.0",
     "prettier": "^3.4.2",

@@ -26,7 +26,6 @@ import type {
   RiskFinding,
   RiskSignal,
   Sector,
-  SectorPreset,
   Watchlists,
 } from './types.js';
 import type { BidHistoryStore } from '../tender-risk/bid-history.js';

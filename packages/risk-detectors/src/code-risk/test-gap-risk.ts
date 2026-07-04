@@ -10,7 +10,7 @@
  */
 import type { RiskSignal } from '../shared/types.js';
 import type { ArtifactRef } from '../shared/types.js';
-import { parsePullDiff, scannableFiles, type ParsedDiffFile } from './diff-parser.js';
+import { parsePullDiff, scannableFiles } from './diff-parser.js';
 
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|rb|php|cs|swift)$/i;
 const TEST_RE = /(\.|_)(test|spec)\.[tj]sx?$|(^|\/)__tests__\/|(^|\/)tests?\/|_test\.go$|^test_.*\.py$|\.spec\.ts$/i;

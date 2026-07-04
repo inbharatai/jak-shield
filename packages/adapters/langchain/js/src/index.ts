@@ -180,7 +180,9 @@ export function gate<T extends StructuredTool>(tool: T, shield: JakShieldClient)
         decision.action === 'redact' && decision.provenance?.redactedArgs
           ? decision.provenance.redactedArgs
           : input;
-      return tool.invoke(effective as never);
+      // `effective` is runtime-shaped by JAK Shield's REDACT (preserves the
+      // inner tool's schema shape); cast through unknown to the tool's input.
+      return tool.invoke(effective as unknown as Parameters<T['invoke']>[0]);
     },
   });
 }

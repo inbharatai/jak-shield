@@ -22,7 +22,6 @@ import {
 } from '../../index.js';
 import {
   InMemorySettingsStore,
-  JsonFileSettingsStore,
   setSettingsStore,
   loadSettings,
   flushSettings,

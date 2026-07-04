@@ -197,7 +197,7 @@ export function gate<T extends AnyTool>(
       if (typeof inner.execute !== 'function') {
         throw new Error(`Inner tool '${toolName}' has no execute()`);
       }
-      return inner.execute(effective as never, opts);
+      return inner.execute(effective, opts);
     },
   });
 }

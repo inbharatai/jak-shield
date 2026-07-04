@@ -27,5 +27,17 @@
     "coverage",
     "**/*.d.ts",
     "packages/approval-gateway/prisma/**"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "apps/demo-agent/src/test-all.ts",
+        "packages/pr-review/src/cli.ts",
+        "configs/mcp/openai-agents-example.ts"
+      ],
+      "rules": {
+        "no-console": "off"
+      }
+    }
   ]
 }

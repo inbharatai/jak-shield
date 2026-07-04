@@ -15,14 +15,12 @@
  */
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { DecisionAction, RiskLevel, UserRole } from '@jak-shield/shared';
 import {
   beginPause,
   resumeShield,
   activePauseFor,
   shouldYieldToPause,
   MAX_PAUSE_MS,
-  MIN_REASON_LENGTH,
   _resetPausesForTests,
   NEVER_PAUSABLE_RULES,
 } from '../shield-pause.js';

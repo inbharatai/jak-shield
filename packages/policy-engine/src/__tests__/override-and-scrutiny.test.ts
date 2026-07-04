@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { DecisionAction, RiskLevel, UserRole } from '@jak-shield/shared';
+import { DecisionAction, RiskLevel } from '@jak-shield/shared';
 import type { PolicyDecision } from '@jak-shield/shared';
 import { signDecision, verifyDecisionSignature } from '@jak-shield/core';
 import {

@@ -1,5 +1,4 @@
 import { RiskLevel } from '@jak-shield/shared';
-import type { ToolCallRequest } from '@jak-shield/shared';
 import { approvalDecision } from '@jak-shield/core';
 import { detectPII } from '@jak-shield/dlp';
 import type { PolicyRule } from './index.js';

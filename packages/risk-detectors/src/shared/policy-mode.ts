@@ -11,7 +11,7 @@
  * sink, so `shield.set_policy_mode` persists across restarts. Reads stay sync.
  */
 import type { PolicyMode, PolicyModeConfig } from './types.js';
-import { getCurrentPolicyMode, setCurrentPolicyMode as setStorePolicyMode } from './store.js';
+import { setCurrentPolicyMode as setStorePolicyMode } from './store.js';
 
 const MODE_CONFIGS: Record<PolicyMode, PolicyModeConfig> = {
   general: { mode: 'general', approvalThreshold: 0.7, blockThreshold: 0.9, sensitivity: 1.0 },

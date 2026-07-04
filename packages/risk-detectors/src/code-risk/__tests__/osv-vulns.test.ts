@@ -108,7 +108,7 @@ describe('createOsvClient + dependencyVulnerabilitySignals', () => {
     let calls = 0;
     const fetchImpl = (async (_url: string, init: any) => {
       calls++;
-      const body = JSON.parse(init.body);
+      JSON.parse(init.body as string); // assert request body is valid JSON
       return new Response(JSON.stringify({ vulns: [{ id: 'GHSA-X', database_specific: { severity: 'MODERATE' } }] }), { status: 200 });
     }) as typeof globalThis.fetch;
     const client = createOsvClient({ fetchImpl });

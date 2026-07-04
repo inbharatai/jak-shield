@@ -30,7 +30,6 @@ import { decisionToJson, verifyDecisionSignature, verifyRiskCaseSignature, newId
 import {
   scan,
   getWatchlists,
-  setWatchlists,
   addToWatchlist,
   getCurrentPolicyMode,
   setCurrentPolicyMode,

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { DecisionAction, RiskLevel, UserRole } from '@jak-shield/shared';
+import { ComplianceTag, DecisionAction, RiskLevel, UserRole } from '@jak-shield/shared';
 import type { ToolCallRequest } from '@jak-shield/shared';
 import type { RiskFinding, RiskSignal } from '@jak-shield/risk-detectors';
 import { decide } from '../decide.js';
+import { verifyDecisionSignature } from '@jak-shield/core';
 
 /**
  * Bridge (decide() stage 5.5): a pre-computed RiskFinding[] from scan() is fed
@@ -28,8 +29,14 @@ function signal(source: string, weight: number): RiskSignal {
   return { source, weight, detail: `detector signal ${source}`, confidence: 0.8, validators: ['test'] };
 }
 
-function finding(pack: string, score: number, action: DecisionAction, signals: RiskSignal[]): RiskFinding {
-  return { detectorPack: pack, artifactId: 'art_test', signals, score, recommendedAction: action, compliance: [], disclaimer: 'test' };
+function finding(
+  pack: string,
+  score: number,
+  action: DecisionAction,
+  signals: RiskSignal[],
+  compliance: ComplianceTag[] = [],
+): RiskFinding {
+  return { detectorPack: pack, artifactId: 'art_test', signals, score, recommendedAction: action, compliance, disclaimer: 'test' };
 }
 
 describe('decide() risk bridge (stage 5.5)', () => {
@@ -108,5 +115,35 @@ describe('decide() risk bridge (stage 5.5)', () => {
     });
     expect(d.action).toBe(DecisionAction.BLOCK);
     expect(d.rule).toBe('risk-detector:scam');
+  });
+
+  // Regression: risk-detector-driven BLOCK/APPROVAL decisions must carry the
+  // findings' compliance tags (deduped) AND the tags must be HMAC-signed. The
+  // bridge previously computed `compliance` then dropped it on the floor.
+  test('BLOCK veto attaches deduped compliance tags, covered by the signature', () => {
+    const d = decide(benignReq('comp-blk'), {
+      noTracking: true,
+      riskFindings: [
+        finding('scam', 0.95, DecisionAction.BLOCK, [signal('scam:advance-fee', 0.9)], [ComplianceTag.GDPR, ComplianceTag.PCI_DSS]),
+        finding('code-risk', 0.9, DecisionAction.BLOCK, [signal('code-risk:secrets', 0.9)], [ComplianceTag.PCI_DSS, ComplianceTag.SOX]),
+      ],
+    });
+    expect(d.action).toBe(DecisionAction.BLOCK);
+    expect(d.compliance).toEqual(expect.arrayContaining([ComplianceTag.GDPR, ComplianceTag.PCI_DSS, ComplianceTag.SOX]));
+    expect(d.compliance?.length).toBe(3); // deduped: PCI_DSS appears in both findings
+    // The tags are part of the signed canonical blob — flipping them breaks the signature.
+    expect(verifyDecisionSignature(d)).toBe(true);
+    const tampered = { ...d, compliance: [ComplianceTag.HIPAA] };
+    expect(verifyDecisionSignature(tampered)).toBe(false);
+  });
+
+  test('REQUIRES_APPROVAL (0.7<=score<0.9) attaches compliance tags, signed', () => {
+    const d = decide(benignReq('comp-appr'), {
+      noTracking: true,
+      riskFindings: [finding('scam', 0.75, DecisionAction.REQUIRES_APPROVAL, [signal('scam:advance-fee', 0.85)], [ComplianceTag.HIPAA, ComplianceTag.DPDP])],
+    });
+    expect(d.action).toBe(DecisionAction.REQUIRES_APPROVAL);
+    expect(d.compliance).toEqual(expect.arrayContaining([ComplianceTag.HIPAA, ComplianceTag.DPDP]));
+    expect(verifyDecisionSignature(d)).toBe(true);
   });
 });

@@ -27,7 +27,7 @@ import { detectAttackChain, recordSessionCall } from './attack-chains.js';
 import { checkArgsForTaint, isSensitiveSink } from './taint.js';
 import { tagCompliance } from './compliance.js';
 import { buildOverrideOffer, attachOverrideOffer } from './block-override.js';
-import { getScrutiny, tickScrutiny, addScrutinyWarning } from './heightened-scrutiny.js';
+import { getScrutiny, tickScrutiny } from './heightened-scrutiny.js';
 import { activePauseFor, tickPauseObserved, shouldYieldToPause } from './shield-pause.js';
 
 export interface DecideOptions {
@@ -352,12 +352,15 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
     if (veto) {
       const compliance = [...new Set(options.riskFindings.flatMap((f) => f.compliance))];
       return finish(
-        blockDecision(
-          `Risky artifact blocked by ${veto.detectorPack} detector (score ${veto.score.toFixed(2)}): ${veto.signals.slice(0, 2).map((s) => s.detail).join('; ')}`,
-          `risk-detector:${veto.detectorPack}`,
-          RiskLevel.CRITICAL,
-          veto.safeAlternative,
-        ),
+        {
+          ...blockDecision(
+            `Risky artifact blocked by ${veto.detectorPack} detector (score ${veto.score.toFixed(2)}): ${veto.signals.slice(0, 2).map((s) => s.detail).join('; ')}`,
+            `risk-detector:${veto.detectorPack}`,
+            RiskLevel.CRITICAL,
+            veto.safeAlternative,
+          ),
+          compliance,
+        },
         `risk-detector:${veto.detectorPack}`,
       );
     }
@@ -365,12 +368,15 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
       const top = options.riskFindings.find((f) => f.score === maxScore) ?? options.riskFindings[0]!;
       const compliance = [...new Set(options.riskFindings.flatMap((f) => f.compliance))];
       return finish(
-        approvalDecision(
-          `Risky artifact requires review (${top.detectorPack}, score ${maxScore.toFixed(2)}): ${top.signals.slice(0, 2).map((s) => s.detail).join('; ')}`,
-          `risk-detector:${top.detectorPack}`,
-          RiskLevel.HIGH,
-          top.safeAlternative,
-        ),
+        {
+          ...approvalDecision(
+            `Risky artifact requires review (${top.detectorPack}, score ${maxScore.toFixed(2)}): ${top.signals.slice(0, 2).map((s) => s.detail).join('; ')}`,
+            `risk-detector:${top.detectorPack}`,
+            RiskLevel.HIGH,
+            top.safeAlternative,
+          ),
+          compliance,
+        },
         `risk-detector:${top.detectorPack}`,
       );
     }

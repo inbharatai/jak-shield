@@ -58,7 +58,7 @@ describe('RDAP parseRdap', () => {
 describe('RDAP provider', () => {
   it('returns a DomainRecord on a 200 and caches it', async () => {
     let calls = 0;
-    const fetchImpl = (async (url: string) => {
+    const fetchImpl = (async (_url: string) => {
       calls++;
       return { ok: true, status: 200, json: async () => rdapJson('acme.test', 5) };
     }) as unknown as typeof globalThis.fetch;
