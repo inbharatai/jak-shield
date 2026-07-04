@@ -90,7 +90,7 @@ satisfies an auditor's evidence ask:
 - ⏳ Privacy policy / DPA template — needed before first regulated customer
 
 ### Processing Integrity — Quality Assurance
-- ✅ 471 tests passing (`pnpm -r test`)
+- ✅ 477 tests passing (`pnpm -r test`)
 - ✅ ESLint static-analysis gate enforced in CI (`eslint . --max-warnings=0`)
 - ✅ 56-scenario adversarial bench in CI (`pnpm bench`)
 - ✅ Performance regression check (`bench/perf-bench.mjs` — 50ms p95 SLO)

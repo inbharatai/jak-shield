@@ -14,7 +14,7 @@ deterministic, signed, auditable, **< 50 ms p95 per decision**, and **real and l
 
 <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/inbharatai/jak-shield?style=flat-square&logo=github&color=7C3AED" alt="Release"/></a>
 <a href="../../actions"><img src="https://img.shields.io/github/actions/workflow/status/inbharatai/jak-shield/ci.yml?branch=main&label=CI&logo=github&style=flat-square" alt="CI"/></a>
-<img src="https://img.shields.io/badge/tests-471%20passing-brightgreen?style=flat-square" alt="Tests"/>
+<img src="https://img.shields.io/badge/tests-477%20passing-brightgreen?style=flat-square" alt="Tests"/>
 <img src="https://img.shields.io/badge/adversarial%20bench-56%2F56-brightgreen?style=flat-square" alt="Bench"/>
 <img src="https://img.shields.io/badge/p95%20latency-%3C50ms%20SLO-blue?style=flat-square" alt="Latency"/>
 <img src="https://img.shields.io/badge/build-34%2F34-brightgreen?style=flat-square" alt="Build"/>
@@ -311,7 +311,7 @@ flowchart LR
     SC -->|"signed RiskCase"| RP["Report / dashboard<br/>PDF · JSON · review"]
 ```
 
-**Latency:** end-to-end MCP stdio + serialization + policy + signing, measured by `bench/perf-bench.mjs` (it spawns the MCP server over stdio and round-trips `shield.evaluate_tool_call`). Observed **p95 from <1 ms (idle host) to ~19 ms (loaded)** and **p99 up to ~34 ms** across runs — the spread is host-load-driven, not engine variance — and every run stays well under the **50 ms p95 SLO that CI enforces** (the bench exits non-zero on regression). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
+**Latency:** end-to-end MCP stdio + serialization + policy + signing, measured by `bench/perf-bench.mjs` (it spawns the MCP server over stdio and round-trips `shield.evaluate_tool_call`). Observed **p95 from ~1 ms (idle host) to ~19 ms (loaded)** and **p99 up to ~34 ms** across runs — the spread is host-load-driven, not engine variance — and every run stays well under the **50 ms p95 SLO that CI enforces** (the bench exits non-zero on regression). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
 ### The five outcomes
 
@@ -461,10 +461,10 @@ Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mj
 | Suite | Result |
 |---|---|
 | Clean build | **34 / 34 build tasks** ✅ (37 workspace packages) |
-| Unit + security tests | **471 passing** — 195 risk-detectors · 75 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 19 core · 17 auth · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway ✅ |
+| Unit + security tests | **477 passing** — 195 risk-detectors · 75 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 19 core · 17 auth · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway · 6 mcp-server ✅ |
 | Adversarial bench | **56 / 56 (100 %)** — 45 tool-call + 11 artifact ✅ |
 | Lint gate | `eslint . --ext .ts,.tsx --max-warnings=0` — 0 problems, enforced in CI ✅ |
-| Decision latency | **~200–1700 dec/sec** depending on load · p50 ~**0.5–4 ms** · p95 **<1 ms (idle) to ~19 ms (loaded)** · p99 up to ~**34 ms** ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
+| Decision latency | **~200–1700 dec/sec** depending on load · p50 ~**0.5–4 ms** · p95 **~1 ms (idle) to ~19 ms (loaded)** · p99 up to ~**34 ms** ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
 | Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin ~2.6× (loaded) to 50× (idle) |
 
 <details>
@@ -521,8 +521,8 @@ Compliance tags emitted: HIPAA: 2 · DPDP: 2 · FERPA: 1 · GDPR: 1 · CCPA: 1 �
 - ❌ **No SOC 2, no pentest, no customer reference yet.** Pre-customer, by design — open-source first. The full roadmap is in [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md). Most *technical* controls auditors check are already shipping (RBAC, encryption at rest, HMAC-signed decisions, tamper-evident audit, multi-window anomaly detection). What's missing is the audit engagement + policy paperwork + observation window. ~$30–60K and 6–9 months when there's a customer asking for it.
 - ❌ **Not "better than Lakera / Nightfall."** Never measured head-to-head. They have ML-trained models we don't. We're shaped differently — MCP-native, deterministic, fully open.
 - ❌ **Real ≠ infallible.** Phase 3 made the detectors real and live, but a real RDAP lookup, a real OSV.dev query, a real Open Corporates officer graph, and real local-forensics are each still *one signal among many* — they raise confidence, they don't grant certainty. A tender that passes every check can still be crooked; a clean deepfake scan is never an authenticity verdict.
-- ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, and `openai-classifier` (all newly added). Still **no dedicated unit tests** for `mcp-server` and the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
-- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 <1 ms to ~19 ms depending on host load (well under the 50 ms SLO; faster when idle). The taint tracker + capability tokens are genuinely novel for MCP. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured.
+- ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, `openai-classifier`, and `mcp-server` (all newly added — `mcp-server`'s 6 tests guard the `evaluateAndMaybeExecute` execution-opt-out so the read-only tools never trigger a real connector). Still **no dedicated unit tests** for the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
+- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 ~1 ms to ~19 ms depending on host load (well under the 50 ms SLO; faster when idle). The taint tracker + capability tokens are genuinely novel for MCP. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured.
 
 Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll be honest about what's ready and what isn't.
 
