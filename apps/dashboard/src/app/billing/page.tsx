@@ -92,8 +92,7 @@ export default function BillingPage() {
         ))}
       </div>
       <p className="muted" style={{ fontSize: 12, marginTop: 12 }}>
-        Stripe integration is scaffolded but not yet wired. Plan changes are recorded immediately —
-        the billing team will reconcile invoicing.
+        Stripe webhook signature verification is live (constant-time HMAC via `STRIPE_WEBHOOK_SECRET`); checkout and customer-portal flows are not yet wired. Plan changes are recorded immediately — the billing team will reconcile invoicing.
       </p>
     </div>
   );

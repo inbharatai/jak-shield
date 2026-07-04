@@ -7,7 +7,7 @@
 **Alt titles to A/B:**
 
 - Show HN: Block your AI agent from sending PII or running rm -rf — open-source MCP
-- Show HN: 1ms p95 security gateway for Claude/OpenAI/Cursor tool calls
+- Show HN: ~10ms p95 security gateway for Claude/OpenAI/Cursor tool calls
 - Show HN: I built a security firewall for MCP tool calls; 56/56 adversarial bench
 
 ---
@@ -16,12 +16,12 @@
 
 Hi HN — I built JAK Shield, an open-source security gateway that sits between any MCP-compatible AI client (Claude Desktop, OpenAI Agents SDK, Cursor, VS Code) and the real tools those agents call.
 
-The pitch in one sentence: every tool call passes through Shield first, where a deterministic policy engine blocks destructive actions, redacts PII, detects prompt injection, requires human approval for risky ops, and writes a tamper-evident audit log — in under 1 ms.
+The pitch in one sentence: every tool call passes through Shield first, where a deterministic policy engine blocks destructive actions, redacts PII, detects prompt injection, requires human approval for risky ops, and writes a tamper-evident audit log — in ~10 ms p95.
 
 **What's in it today:**
 
 - 8 built-in policy rules (dangerous shell, dangerous SQL, external-email PII, prod deploy, payments, social publish, fs sandbox, browser denylist)
-- PII detector with 26 floor types (+4 NER-only via the Presidio booster) and cryptographic/format validators (Luhn for credit cards, Verhoeff for Aadhaar, mod-97 for IBAN, mod-11 for NHS, etc.)
+- PII detector with 27 floor types (+4 NER-only via the Presidio booster) and cryptographic/format validators (Luhn for credit cards, Verhoeff for Aadhaar, mod-97 for IBAN, mod-11 for NHS, etc.)
 - Injection detector with 6 stages: standard regex, structural HTML/JSON, Unicode confusables, base64/hex/percent decode, spaced-letters, multilingual (13 non-English languages plus English)
 - **Taint tracking** — MinHash + n-gram fingerprinting so paraphrased/reformatted text from a prior `browser.fetch` is detected when it flows into an outbound channel. I haven't seen this anywhere else for MCP.
 - **Capability tokens** — 60s, single-use, args-bound JWTs so an intercepted token is useless beyond one specific call

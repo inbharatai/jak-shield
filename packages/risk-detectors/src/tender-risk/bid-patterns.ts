@@ -156,7 +156,7 @@ function crossTenderSharedContactSignals(d: TenderDescriptor, history: BidRecord
     }
     if (b.email) {
       const owner = pastEmails.get(b.email.toLowerCase());
-      if (owner && normalizeBidderName(owner) !== normalizeBidderName(b.email)) {
+      if (owner && normalizeBidderName(owner) !== normalizeBidderName(b.name)) {
         out.push({
           source: 'tender-signals:cross-tender-shared-contact',
           weight: 0.6,

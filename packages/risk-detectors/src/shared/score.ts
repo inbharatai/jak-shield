@@ -16,6 +16,10 @@ import { DecisionAction } from '@jak-shield/shared';
 import type { RiskSignal } from './types.js';
 
 export function clamp(v: number, lo = 0, hi = 1): number {
+  // NaN must collapse to the floor, not propagate. Without this, a detector
+  // emitting weight/confidence NaN would sail through noisy-OR and
+  // `actionFromScore(NaN)` (all `>=` checks false) → silently ALLOW.
+  if (Number.isNaN(v)) return lo;
   return Math.max(lo, Math.min(hi, v));
 }
 

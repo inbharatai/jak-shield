@@ -13,7 +13,7 @@ The Smithery CLI requires a one-time OAuth login under your identity, which is w
 - Node.js ≥ 20 + npm available on PATH (`node -v` should print ≥ v20)
 - A GitHub account (Smithery auth uses GitHub OAuth)
 - The repo cloned at `C:\Users\reetu\Desktop\jak shield`
-- The `.mcpb` bundle built at `packaging/claude-desktop/jak-shield-0.3.0.mcpb` (already shipped in the repo; rebuild with `pnpm package:claude-desktop` if you want a fresh one)
+- The `.mcpb` bundle built at `packaging/claude-desktop/jak-shield-0.4.0.mcpb` (the `.mcpb` is gitignored — build it fresh with `pnpm package:claude-desktop` before publishing)
 
 ---
 
@@ -38,13 +38,13 @@ order, in the user's terminal — do not assume any of them is already done:
    stop and tell me — the login step did not complete.
 
 4. Verify the .mcpb bundle exists (built earlier; ~25 KB):
-     ls -lh packaging/claude-desktop/jak-shield-0.3.0.mcpb
+     ls -lh packaging/claude-desktop/jak-shield-0.4.0.mcpb
    If the file is missing, rebuild it first:
      pnpm package:claude-desktop
 
 5. Publish the bundle to my namespace on Smithery:
      npx -y @smithery/cli@latest mcp publish ^
-       ./packaging/claude-desktop/jak-shield-0.3.0.mcpb ^
+       ./packaging/claude-desktop/jak-shield-0.4.0.mcpb ^
        -n reetu004/jak-shield
 
    (PowerShell users: replace ^ with backtick `. Bash users: replace ^
@@ -85,7 +85,7 @@ If you'd rather just run it yourself, three commands:
 ```powershell
 cd "C:\Users\reetu\Desktop\jak shield"
 npx -y @smithery/cli@latest auth login
-npx -y @smithery/cli@latest mcp publish .\packaging\claude-desktop\jak-shield-0.3.0.mcpb -n reetu004/jak-shield
+npx -y @smithery/cli@latest mcp publish .\packaging\claude-desktop\jak-shield-0.4.0.mcpb -n reetu004/jak-shield
 ```
 
 Or in Git Bash / WSL / macOS:
@@ -93,7 +93,7 @@ Or in Git Bash / WSL / macOS:
 ```bash
 cd "/c/Users/reetu/Desktop/jak shield"
 npx -y @smithery/cli@latest auth login
-npx -y @smithery/cli@latest mcp publish ./packaging/claude-desktop/jak-shield-0.3.0.mcpb -n reetu004/jak-shield
+npx -y @smithery/cli@latest mcp publish ./packaging/claude-desktop/jak-shield-0.4.0.mcpb -n reetu004/jak-shield
 ```
 
 ---

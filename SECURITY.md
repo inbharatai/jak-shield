@@ -7,6 +7,9 @@ JAK Shield is pre-1.0. We support the latest `main` and the most recent tagged r
 | Version | Supported |
 |---|---|
 | `main` | ✅ |
+| `v0.4.x` | ✅ |
+| `v0.3.x` | ✅ |
+| `v0.2.x` | ✅ |
 | `v0.1.x` | ✅ |
 | Anything older | ❌ |
 

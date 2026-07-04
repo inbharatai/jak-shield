@@ -41,7 +41,7 @@ JAK Shield is an **MCP-native security gateway**. Every AI tool call crosses it 
 |---|---|
 | `@jak-shield/shared` | Enums (`UserRole`, `RiskLevel`, `DecisionAction`, `ComplianceTag`), types, logger. Zero dependencies. |
 | `@jak-shield/core` | Tamper-evident decision signing, error classes, canonical JSON, AES-256-GCM field cipher, `assertSigningSecretReady()`. |
-| `@jak-shield/dlp` | PII detector v2 (26 floor types incl. SSN, Aadhaar, CPF, NRIC, IBAN, IMEI, crypto wallets; + 4 NER-only types — PERSON_NAME, ORG_NAME, STREET_ADDRESS, MEDICAL_CONDITION — via the env-gated Presidio booster), 19 types carry checksum/format validators (Luhn, Verhoeff, mod-97, ABA, mod-11, NRIC, TFN, EIN-prefix, …), secrets detector, persistence redactor. |
+| `@jak-shield/dlp` | PII detector v2 (27 floor types incl. SSN, Aadhaar, CPF, NRIC, IBAN, IMEI, crypto wallets; + 4 NER-only types — PERSON_NAME, ORG_NAME, STREET_ADDRESS, MEDICAL_CONDITION — via the env-gated Presidio booster), 19 types carry checksum/format validators (Luhn, Verhoeff, mod-97, ABA, mod-11, NRIC, TFN, EIN-prefix, …), secrets detector, persistence redactor. |
 | `@jak-shield/prompt-shield` | Injection detector v2 (6 stages: standard, structural, unicode, encoding, spaced, multilingual). 80+ patterns across 13 non-English languages plus English + RAG poisoning + tool-name spoof + indirect injection + format-token attacks. |
 | `@jak-shield/policy-engine` | `decide()` orchestrator, deterministic rule set, RBAC, taint tracker (MinHash + n-gram), anomaly detector (EWMA + z-score + multi-window), attack-chain detector (19 patterns + data-flow), capability tokens, compliance signal detector. |
 | `@jak-shield/openai-classifier` | Optional OpenAI risk classifier with 1.5s timeout, 60s decision cache, graceful degrade. Advisory only — never overrides a hard block. |
@@ -64,11 +64,11 @@ For each tool call, `decide()` runs the stages below **in order**. Each stage ma
 
 1. **Track call** — record per-tenant + per-agent counters; record session-call for chain detection.
 2. **Hard rules** — `dangerous-shell`, `dangerous-sql` (DROP/TRUNCATE/ALTER USER). Any block short-circuits.
-3. **Input scan: injection** — 6-stage detector. HIGH-risk findings short-circuit to BLOCK.
-4. **Input scan: offensive cyber** — heuristic for malware-creation / credential-theft / DDoS / evasion. Down-weighted by defensive markers.
-5. **Taint check** — if any args field MinHash-matches (Jaccard ≥ 0.30) a prior UNTRUSTED tool output AND the current tool is a sensitive sink → require approval.
-6. **Cross-call attack-chain** — match recent tool-call sequence against 19 patterns; if matched, evaluate data-flow boost (output of step N appears in args of step N+1) and time-decay (5-min window), emit approval.
-7. **Soft rules** — `external-email-pii`, `production-deploy`, `payment`, `social-publish`, `filesystem-sandbox`, `browser-scrape`. Any return short-circuits.
+3. **Input scan: injection + offensive cyber** — 6-stage prompt-injection detector (HIGH-risk findings short-circuit to BLOCK); heuristic for malware-creation / credential-theft / DDoS / evasion, down-weighted by defensive markers.
+4. **Taint check** — if any args field MinHash-matches (Jaccard ≥ 0.30) a prior UNTRUSTED tool output AND the current tool is a sensitive sink → require approval.
+5. **Cross-call attack-chain** — match recent tool-call sequence against 19 patterns; if matched, evaluate data-flow boost (output of step N appears in args of step N+1) and time-decay (5-min window), emit approval.
+6. **Soft rules** — `external-email-pii`, `production-deploy`, `payment`, `social-publish`, `filesystem-sandbox`, `browser-scrape`. Any return short-circuits.
+7. **Risk-detectors bridge (stage 5.5)** — consume externally-supplied `scan()` findings (tender-risk, scam, code-risk, url-risk, deepfake). One-directional: `decide()` never calls async detectors, so the p95 hot path is untouched. A complete no-op when no findings are supplied.
 8. **PII / secrets scan** — multi-validator detector. Findings → REDACT decision with redacted args + compliance tags.
 9. **Anomaly** — burst (5/60s for destructive, 20/60s otherwise) + first-seen-destructive + z-score ≥ 3σ vs EWMA baseline.
 10. **RBAC** — role × risk-class table.

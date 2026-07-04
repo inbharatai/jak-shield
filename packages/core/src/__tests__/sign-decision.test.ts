@@ -57,6 +57,29 @@ describe('decision signing', () => {
     const naivelyMutated = { ...initial, approvalId: 'apr_abc123' };
     expect(verifyDecisionSignature(naivelyMutated)).toBe(false);
   });
+
+  // Regression test — previously `redactedArgs` (the load-bearing REDACT
+  // payload the agent executes against) was NOT in the signed canonical form,
+  // so a tamperer could swap it back to un-redacted PII and the signature still
+  // verified. It must now be covered.
+  test('REDACT payload (redactedArgs) is signed — tampering invalidates signature', () => {
+    const redacted = signDecision({
+      ...sampleDecision(),
+      action: DecisionAction.REDACT,
+      rule: 'dlp-input-redact',
+      redactedArgs: { body: '[REDACTED-SSN]' },
+    });
+    expect(verifyDecisionSignature(redacted)).toBe(true);
+    const swappedBackToPii = { ...redacted, redactedArgs: { body: '421-00-1234' } };
+    expect(verifyDecisionSignature(swappedBackToPii)).toBe(false);
+  });
+
+  test('compliance tags and metadata are signed — tampering invalidates signature', () => {
+    const signed = signDecision({ ...sampleDecision(), compliance: ['HIPAA', 'DPDP'] });
+    expect(verifyDecisionSignature({ ...signed, compliance: ['HIPAA'] })).toBe(false);
+    const withMeta = signDecision({ ...sampleDecision(), metadata: { paused: true } });
+    expect(verifyDecisionSignature({ ...withMeta, metadata: { paused: false } })).toBe(false);
+  });
 });
 
 describe('assertSigningSecretReady', () => {

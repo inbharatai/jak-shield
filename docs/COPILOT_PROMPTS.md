@@ -11,7 +11,7 @@ A catalog of prompts you can hand to GitHub Copilot, Cursor, Claude Code, Cline,
 
 | # | Task | Time | Why first |
 |---|---|---|---|
-| 1 | [Upload `.mcpb` to v0.3.0 release](#1-upload-mcpb-bundle-to-the-v030-release) | 30 s | Makes `curl -L` install work right now |
+| 1 | [Upload `.mcpb` to v0.4.0 release](#1-upload-mcpb-bundle-to-the-v030-release) | 30 s | Makes `curl -L` install work right now |
 | 2 | [Publish to Smithery](./PUBLISH_TO_SMITHERY.md) | 1 min | One-click install for every MCP client |
 | 3 | [Repo hardening](#5-repo-hardening) | 2 min | Dependabot + CODEOWNERS + branch protection |
 | 4 | [Submit to Glama](#3-submit-to-glama-unblocks-the-awesome-mcp-pr) | 2 min | Unblocks the awesome-mcp-servers PR badge |
@@ -23,31 +23,31 @@ A catalog of prompts you can hand to GitHub Copilot, Cursor, Claude Code, Cline,
 
 ---
 
-## 1. Upload .mcpb bundle to the v0.3.0 release
+## 1. Upload .mcpb bundle to the v0.4.0 release
 
-**What:** Attach `jak-shield-0.3.0.mcpb` to the v0.3.0 GitHub release so the README's curl install command works.
+**What:** Attach `jak-shield-0.4.0.mcpb` to the v0.4.0 GitHub release so the README's curl install command works.
 
 **Prereqs:** `gh` CLI authenticated to your GitHub account (`gh auth status` should print "Logged in").
 
 **Prompt:**
 
 ```
-Attach the .mcpb bundle to the v0.3.0 GitHub release. Run:
+Attach the .mcpb bundle to the v0.4.0 GitHub release. Run:
 
   cd "C:\Users\reetu\Desktop\jak shield"
-  ls -lh packaging/claude-desktop/jak-shield-0.3.0.mcpb
+  ls -lh packaging/claude-desktop/jak-shield-0.4.0.mcpb
   # If missing: pnpm package:claude-desktop
 
-  gh release upload v0.3.0 packaging/claude-desktop/jak-shield-0.3.0.mcpb --clobber
+  gh release upload v0.4.0 packaging/claude-desktop/jak-shield-0.4.0.mcpb --clobber
 
 Then verify the asset is attached by visiting:
-  https://github.com/inbharatai/jak-shield/releases/tag/v0.3.0
+  https://github.com/inbharatai/jak-shield/releases/tag/v0.4.0
 
-Confirm `jak-shield-0.3.0.mcpb` appears under "Assets". Print the asset URL
+Confirm `jak-shield-0.4.0.mcpb` appears under "Assets". Print the asset URL
 and stop. Do not modify any files. Do not push to git.
 ```
 
-**Success criteria:** Asset URL is `https://github.com/inbharatai/jak-shield/releases/download/v0.3.0/jak-shield-0.3.0.mcpb` and the README's `curl -L -o jak-shield.mcpb ...` command resolves.
+**Success criteria:** Asset URL is `https://github.com/inbharatai/jak-shield/releases/download/v0.4.0/jak-shield-0.4.0.mcpb` and the README's `curl -L -o jak-shield.mcpb ...` command resolves.
 
 ---
 
@@ -92,13 +92,13 @@ Publish my @jak-shield/* packages to npm. Run these steps in order:
 
 6. After success, verify by pulling one package back:
      npm view @jak-shield/mcp-server version
-   Should print 0.3.0.
+   Should print 0.4.0.
 
 Do not push to git. Do not modify any files except the temporary metadata
 changes prepare-npm-publish.mjs makes. If anything fails, stop and report.
 ```
 
-**Success criteria:** `npm view @jak-shield/mcp-server` returns `0.3.0` and the listing appears at https://www.npmjs.com/package/@jak-shield/mcp-server.
+**Success criteria:** `npm view @jak-shield/mcp-server` returns `0.4.0` and the listing appears at https://www.npmjs.com/package/@jak-shield/mcp-server.
 
 ---
 
@@ -259,7 +259,7 @@ Deploy the JAK Shield HTTP transport to Railway. Steps:
 
 8. After deploy is live, smoke-test:
      curl -s https://<railway-domain>/health
-   Expected: { "ok": true, "version": "0.3.0" }
+   Expected: { "ok": true, "version": "0.4.0" }
 
 9. Report the URL. I'll update the README install section.
 
@@ -359,23 +359,23 @@ Do not create accounts. Do not solve CAPTCHAs.
 
 ---
 
-## 9. Pin v0.3.0 release as Latest on repo home
+## 9. Pin v0.4.0 release as Latest on repo home
 
-**What:** Make v0.3.0 the prominent "Latest release" widget on the repo homepage.
+**What:** Make v0.4.0 the prominent "Latest release" widget on the repo homepage.
 
-**Prereqs:** Already done in this session via `gh release edit v0.3.0 --latest`. Listed here for completeness in case it gets unset.
+**Prereqs:** Already done in this session via `gh release edit v0.4.0 --latest`. Listed here for completeness in case it gets unset.
 
 **Prompt:**
 
 ```
-Make sure v0.3.0 is the Latest release on inbharatai/jak-shield.
+Make sure v0.4.0 is the Latest release on inbharatai/jak-shield.
 
-  gh release view v0.3.0 --json isLatest
+  gh release view v0.4.0 --json isLatest
   # If isLatest=false:
-  gh release edit v0.3.0 --latest
+  gh release edit v0.4.0 --latest
 
 Verify by opening https://github.com/inbharatai/jak-shield — the green
-"Latest" pill should be next to v0.3.0 in the right sidebar.
+"Latest" pill should be next to v0.4.0 in the right sidebar.
 ```
 
 ---

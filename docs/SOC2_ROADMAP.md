@@ -1,6 +1,6 @@
 # SOC 2 roadmap for JAK Shield
 
-**Status as of 2026-05-13:** *Pre-engagement.* We do not have SOC 2 Type I
+**Status as of 2026-07-04:** *Pre-engagement.* We do not have SOC 2 Type I
 or Type II. This document is the honest plan for getting there, what's
 already in place from a controls standpoint, and what a customer who needs
 SOC 2 today should know.
@@ -81,7 +81,7 @@ satisfies an auditor's evidence ask:
 - ⏳ Multi-region failover — not in scope until needed by a customer
 
 ### C1.1 — Confidentiality — Identification and Protection
-- ✅ PII detection across 26 floor types (+ 4 NER-only types via the Presidio booster) with cryptographic/format checksum validators
+- ✅ PII detection across 27 floor types (+ 4 NER-only types via the Presidio booster) with cryptographic/format checksum validators
 - ✅ Redaction at the persistence boundary (audit log) and the transmission boundary (DLP scan on output)
 - ✅ Compliance hints (PCI / HIPAA / GDPR / SOX / FERPA / DPDP / CCPA) with citations + disclaimer
 

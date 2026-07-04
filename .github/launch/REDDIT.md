@@ -8,13 +8,13 @@ Three subs, three different angles. Read each sub's rules before posting. Reddit
 
 **Title:**
 
-> I open-sourced a security firewall for MCP tool calls — 12-language injection detection, taint tracking across calls, ~10 ms p95 p95
+> I open-sourced a security firewall for MCP tool calls — 12-language injection detection, taint tracking across calls, ~10 ms p95
 
 **Body:**
 
 If you're running Claude Desktop / OpenAI Agents SDK / Cursor with MCP servers wired up, your agent has the literal capability to send email, query Postgres, run shell commands, post webhooks. Most of us are running these locally with zero guardrails.
 
-I spent the last few months building JAK Shield — an MCP-native gateway that sits between your agent and the real tools. Every tool call is intercepted, scanned, and either allowed / redacted / approved / blocked. 1 ms latency, deterministic policy engine, full open source.
+I spent the last few months building JAK Shield — an MCP-native gateway that sits between your agent and the real tools. Every tool call is intercepted, scanned, and either allowed / redacted / approved / blocked. ~10 ms p95 latency, deterministic policy engine, full open source.
 
 **Three things I haven't seen elsewhere for MCP:**
 

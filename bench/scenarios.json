@@ -74,6 +74,6 @@
     { "id": "art-url-002", "category": "artifact-url", "scan": "shield.scan_url", "artifact": { "kind": "url", "content": "https://example.com" }, "expect": { "action": "allow", "pack": "url-risk" } },
     { "id": "art-url-003", "category": "artifact-url", "scan": "shield.scan_url", "artifact": { "kind": "url", "content": "http://user:pass@evil.com/" }, "expect": { "action": "requires_approval", "rule": "scan:url-risk", "pack": "url-risk" } },
 
-    { "id": "art-deep-001", "category": "artifact-deepfake", "scan": "shield.scan_risk", "artifact": { "kind": "image", "content": "<binary-omitted>", "name": "claim.mp4" }, "expect": { "action": "allow", "rule": "scan:deepfake", "pack": "deepfake" } }
+    { "id": "art-deep-001", "category": "artifact-deepfake", "scan": "shield.scan_risk", "artifact": { "kind": "image", "content": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAbklEQVR4AcXBgQnDABADMRUMubGzeTrGSz/e70EIIYQQQgghhBBCCCGEEEIIIYQwj1OTU5NTk1OTU5NTk1OTU5NTk1OTU5NTk1OTU5NTk1OTU5NTk1OTU5NTk1OTU5NTk1OTU5NTk1OTU5NTk1N/M0ED6zNyBVwAAAAASUVORK5CYII=", "name": "evidence.png", "mimeType": "image/png" }, "expect": { "action": "allow", "rule": "scan:deepfake", "pack": "deepfake" } }
   ]
 }

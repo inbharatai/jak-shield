@@ -321,6 +321,10 @@ const NEVER_PAUSABLE_RULES = new Set<string>([
   // and a few more that make sense at pause-scope but not override-scope:
   'offensive-cyber',
   'prompt-injection-input',
+  // RBAC permission boundaries are never pausable — a pause must never let a
+  // role execute a tool class it isn't granted (permission bypass, not a
+  // danger-signal suppression).
+  'rbac-tool-execute',
 ]);
 
 /**

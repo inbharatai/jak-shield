@@ -5,7 +5,7 @@ Zed, OpenAI Agents SDK) and the real tools the agent calls.
 Adds defense-in-depth to the MCP tool-call boundary:
 
 - 8 deterministic policy rules + RBAC + approval queue
-- PII detection across 26 floor types (+4 NER-only via the Presidio booster) with Luhn / Verhoeff / mod-97 / ABA / mod-11 checksum validators
+- PII detection across 27 floor types (+4 NER-only via the Presidio booster) with Luhn / Verhoeff / mod-97 / ABA / mod-11 checksum validators
 - Prompt-injection detection in 6 stages across 13 non-English languages + English baseline
 - Cross-call taint tracking with MinHash + n-gram fingerprinting
 - 19 attack-chain patterns with data-flow tracking + time-decay weighting

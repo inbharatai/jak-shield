@@ -44,7 +44,17 @@ function stableStringify(v: unknown): string {
 }
 
 function canonical(d: PolicyDecision): string {
-  const fields = ['action', 'risk', 'reason', 'rule', 'safeAlternative', 'approvalId', 'decisionId'] as const;
+  // The signed canonical form MUST cover every load-bearing field. A REDACT
+  // decision's whole point is the redacted payload the agent executes against,
+  // so `redactedArgs` is signed — otherwise a tamperer on the transport/audit
+  // path could swap it back to the un-redacted PII and `verifyDecisionSignature`
+  // would still return true. `metadata` (pause/originalRule), `compliance` tags,
+  // `requiresRole`, and `classifierAdvice` are signed for the same reason: they
+  // change what a downstream reader concludes about the decision.
+  const fields = [
+    'action', 'risk', 'reason', 'rule', 'safeAlternative', 'approvalId', 'decisionId',
+    'redactedArgs', 'metadata', 'compliance', 'requiresRole', 'classifierAdvice',
+  ] as const;
   const obj: Record<string, unknown> = {};
   for (const f of fields) {
     const v = (d as unknown as Record<string, unknown>)[f];
@@ -55,6 +65,10 @@ function canonical(d: PolicyDecision): string {
       source: e.source,
       detail: e.detail,
       weight: e.weight,
+      // `confidence` is signed so an audit reader can recompute the weight×confidence
+      // that produced the signed score — without it the unsigned confidence is
+      // forgeable while the derived score appears verified.
+      confidence: e.confidence,
       validators: e.validators,
     }));
   }
@@ -136,6 +150,7 @@ function canonicalRiskCase(c: RiskCaseCanonical): string {
       source: e.source,
       detail: e.detail,
       weight: e.weight,
+      confidence: e.confidence,
       validators: e.validators,
     }));
   }

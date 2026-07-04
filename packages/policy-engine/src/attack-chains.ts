@@ -1,7 +1,7 @@
 /**
  * Cross-call attack-chain detection v2.
  *
- *  - 20 hand-crafted multi-step patterns covering exfil, harvest, recon-destroy,
+ *  - 19 hand-crafted multi-step patterns covering exfil, harvest, recon-destroy,
  *    spam burst, credential abuse, configuration-leak, lateral pivot, prompt-injection
  *    chains, and supply-chain-style attacks.
  *  - Data-flow tracking: a chain match is upgraded to high confidence when an output

@@ -18,7 +18,7 @@ What it does:
 
 🔒 Deterministic policy engine — 8 built-in rules, fully open-source. No black-box ML deciding what your agent can do.
 
-🩺 PII detection — 26 identifier types (+4 NER-only via the Presidio booster) (SSN, Aadhaar, IBAN, credit cards, PAN, NRIC, IPv6, crypto wallets, …) with cryptographic checksum validation. No more "the regex matched but it wasn't actually a credit card" false positives.
+🩺 PII detection — 27 identifier types (+4 NER-only via the Presidio booster) (SSN, Aadhaar, IBAN, credit cards, PAN, NRIC, IPv6, crypto wallets, …) with cryptographic checksum validation. No more "the regex matched but it wasn't actually a credit card" false positives.
 
 🧬 Prompt-injection detection across 13 non-English languages plus English. Catches Cyrillic confusables, base64-encoded payloads, HTML-comment-hidden instructions, multilingual jailbreaks.
 

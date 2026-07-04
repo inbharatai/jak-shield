@@ -78,17 +78,14 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
     ? getScrutiny(req.context.tenantId, req.context.sessionId)
     : null;
 
-  const finish = (d: PolicyDecision, decidedBy: string): PolicyDecision => {
-    const prov: DecisionProvenance = {
-      evidence: [...evidence],
-      decidedBy,
-      aggregateRiskScore: Math.min(1, aggregateRisk),
-      classifier: options.classifierAdvice !== undefined
-        ? { used: !!options.classifierAdvice, agreed: options.classifierAdvice?.suggestedAction === d.action, advice: options.classifierAdvice }
-        : undefined,
-    };
-    let decision: PolicyDecision = { ...d, provenance: prov, decisionId: req.context.requestId, classifierAdvice: options.classifierAdvice ?? undefined };
-
+  // Apply pause/override/scrutiny tracking to a decision that already carries
+  // its provenance. Extracted so EVERY exit path (hard rules, injection, PII
+  // redact, anomaly, RBAC, threshold, allow) shares one tracking implementation
+  // — previously the PII (stage 6) and anomaly (stage 7) paths signed directly
+  // and silently skipped scrutiny attach + the scrutiny tick, miscounting the
+  // post-override/post-pause scrutiny window and dropping the UI banner.
+  const applyTracking = (decision: PolicyDecision): PolicyDecision => {
+    let d = decision;
     // Shield pause: if a pause is active AND this is a BLOCK AND the rule
     // is not on the never-pausable hard list AND not explicitly excluded
     // from this pause, flip the decision to ALLOW with a `pausedState`
@@ -99,24 +96,24 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
       : null;
     if (
       pauseState &&
-      decision.action === DecisionAction.BLOCK &&
-      decision.rule &&
-      shouldYieldToPause(decision.rule, pauseState)
+      d.action === DecisionAction.BLOCK &&
+      d.rule &&
+      shouldYieldToPause(d.rule, pauseState)
     ) {
       // Convert block → allow-while-paused. Keep the original rule + reason
       // in metadata so the caller can see what *would have* fired.
-      decision = {
-        ...decision,
+      d = {
+        ...d,
         action: DecisionAction.ALLOW,
-        reason: `[PAUSED] ${decision.reason} — block suppressed by active pause (${pauseState.scope}, expires ${new Date(pauseState.expiresAt).toISOString()})`,
+        reason: `[PAUSED] ${d.reason} — block suppressed by active pause (${pauseState.scope}, expires ${new Date(pauseState.expiresAt).toISOString()})`,
         metadata: {
-          ...(decision.metadata ?? {}),
+          ...(d.metadata ?? {}),
           paused: true,
           pauseId: pauseState.pauseId,
           pauseScope: pauseState.scope,
           pauseExpiresAt: pauseState.expiresAt,
           originalAction: 'block',
-          originalRule: decision.rule,
+          originalRule: d.rule,
         },
       };
     }
@@ -124,8 +121,8 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
     // Always annotate the decision with pause state so the caller sees it
     // even on ALLOWs / REDACTs. UI surfaces "JAK Shield is paused" banner.
     if (pauseState) {
-      decision.metadata = {
-        ...(decision.metadata ?? {}),
+      d.metadata = {
+        ...(d.metadata ?? {}),
         pausedState: {
           active: true,
           scope: pauseState.scope,
@@ -138,18 +135,18 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
     }
 
     // Decorate BLOCKs with override offer when permitted.
-    if (decision.action === DecisionAction.BLOCK) {
+    if (d.action === DecisionAction.BLOCK) {
       const offer = buildOverrideOffer({
-        decision,
+        decision: d,
         tenantId: req.context.tenantId,
         sessionId: req.context.sessionId,
       });
-      decision = attachOverrideOffer(decision, offer);
+      d = attachOverrideOffer(d, offer);
     }
 
     // Decorate every decision under scrutiny so the client always sees state.
     if (scrutinyState) {
-      decision.heightenedScrutiny = scrutinyState;
+      d.heightenedScrutiny = scrutinyState;
     }
 
     // Consume one scrutiny tick on any decision that actually executed
@@ -162,8 +159,20 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
     if (!options.noTracking && pauseState) {
       tickPauseObserved(req.context.tenantId, req.context.sessionId, req.context.userId);
     }
+    return d;
+  };
 
-    return signDecision(decision);
+  const finish = (d: PolicyDecision, decidedBy: string): PolicyDecision => {
+    const prov: DecisionProvenance = {
+      evidence: [...evidence],
+      decidedBy,
+      aggregateRiskScore: Math.min(1, aggregateRisk),
+      classifier: options.classifierAdvice !== undefined
+        ? { used: !!options.classifierAdvice, agreed: options.classifierAdvice?.suggestedAction === d.action, advice: options.classifierAdvice }
+        : undefined,
+    };
+    const decision: PolicyDecision = { ...d, provenance: prov, decisionId: req.context.requestId, classifierAdvice: options.classifierAdvice ?? undefined };
+    return signDecision(applyTracking(decision));
   };
 
   // 1. Hard rules
@@ -392,14 +401,15 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
         `PII redacted from input (${scan.findings.length} finding${scan.findings.length === 1 ? '' : 's'}: ${[...new Set(scan.findings.map((f) => f.type))].join(', ')})`,
         'dlp-input-redact',
       );
-      return upgradeWithClassifier(
+      const upgraded = upgradeWithClassifier(
         { ...piiDecision, compliance },
         options.classifierAdvice,
         approvalThreshold,
         evidence,
         aggregateRisk,
-        req,
       );
+      aggregateRisk = upgraded.aggregateRisk;
+      return finish(upgraded.decision, upgraded.decidedBy);
     }
   }
 
@@ -431,7 +441,7 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
         ? { used: !!options.classifierAdvice, agreed: options.classifierAdvice?.suggestedAction === decision.action, advice: options.classifierAdvice }
         : undefined,
     };
-    return signDecision({ ...decision, compliance, provenance: prov, decisionId: req.context.requestId, classifierAdvice: options.classifierAdvice ?? undefined });
+    return signDecision(applyTracking({ ...decision, compliance, provenance: prov, decisionId: req.context.requestId, classifierAdvice: options.classifierAdvice ?? undefined }));
   }
 
   // 8. RBAC
@@ -483,47 +493,51 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
   // 10. Allow
   evidence.push({ source: 'allow', weight: 0, detail: `${riskClass} tool permitted under tenant policy`, validators: ['default-allow'] });
   const compliance = tagCompliance({ toolName: req.toolName, args: req.args, piiFindings });
-  return upgradeWithClassifier(
+  const upgraded = upgradeWithClassifier(
     { ...allowDecision(`Tool '${req.toolName}' (${riskClass}) permitted under tenant policy`), compliance },
     options.classifierAdvice,
     approvalThreshold,
     evidence,
     aggregateRisk,
-    req,
   );
+  aggregateRisk = upgraded.aggregateRisk;
+  return finish(upgraded.decision, upgraded.decidedBy);
 }
 
+// Resolves classifier advice into a final (unsigned) decision. Returns the
+// post-escalation decision + decidedBy + the updated aggregateRisk so the
+// caller can fold the risk back into the `decideInner` closure before routing
+// through `finish` (which builds provenance from the closure aggregateRisk and
+// applies pause/override/scrutiny tracking). Previously this function signed
+// directly via its own `finishIt`, bypassing tracking for the PII-redact and
+// allow paths — see the `applyTracking` note above.
 function upgradeWithClassifier(
   base: PolicyDecision,
   advice: ClassifierAdvice | null | undefined,
   approvalThreshold: RiskLevel,
   evidence: Evidence[],
   aggregateRisk: number,
-  req: ToolCallRequest,
-): PolicyDecision {
-  const finishIt = (d: PolicyDecision, decidedBy: string): PolicyDecision => {
-    const prov: DecisionProvenance = {
-      evidence: [...evidence],
-      decidedBy,
-      aggregateRiskScore: Math.min(1, aggregateRisk),
-      classifier: advice !== undefined ? { used: !!advice, agreed: advice?.suggestedAction === d.action, advice } : undefined,
-    };
-    return signDecision({ ...d, provenance: prov, decisionId: req.context.requestId, classifierAdvice: advice ?? undefined });
-  };
-  if (!advice) return finishIt(base, base.rule ?? base.action);
-  if (base.action === DecisionAction.BLOCK) return finishIt(base, base.rule ?? 'block');
+): { decision: PolicyDecision; decidedBy: string; aggregateRisk: number } {
+  const out = (decision: PolicyDecision, decidedBy: string, risk: number) => ({
+    decision,
+    decidedBy,
+    aggregateRisk: Math.min(1, risk),
+  });
+  if (!advice) return out(base, base.rule ?? base.action, aggregateRisk);
+  if (base.action === DecisionAction.BLOCK) return out(base, base.rule ?? 'block', aggregateRisk);
   if (advice.risk >= 0.85 && advice.suggestedAction === DecisionAction.BLOCK) {
     evidence.push({ source: 'classifier', weight: advice.risk, detail: `escalate→block: ${advice.rationale}`, validators: ['openai'], confidence: advice.risk });
     aggregateRisk = Math.max(aggregateRisk, advice.risk);
-    return finishIt(
+    return out(
       blockDecision(`Classifier flagged as high-risk: ${advice.rationale}`, 'classifier-escalation', RiskLevel.HIGH, advice.safeRewrite),
       'classifier-escalation',
+      aggregateRisk,
     );
   }
   if (advice.risk >= 0.6 && base.action === DecisionAction.ALLOW) {
     evidence.push({ source: 'classifier', weight: advice.risk, detail: `escalate→approval: ${advice.rationale}`, validators: ['openai'], confidence: advice.risk });
     aggregateRisk = Math.max(aggregateRisk, advice.risk);
-    return finishIt(
+    return out(
       approvalDecision(
         `Classifier flagged as risky (${(advice.risk * 100).toFixed(0)}%): ${advice.rationale}`,
         'classifier-escalation',
@@ -531,9 +545,10 @@ function upgradeWithClassifier(
         advice.safeRewrite,
       ),
       'classifier-escalation',
+      aggregateRisk,
     );
   }
-  return finishIt(base, base.rule ?? base.action);
+  return out(base, base.rule ?? base.action, aggregateRisk);
 }
 
 export type { PolicyRule };

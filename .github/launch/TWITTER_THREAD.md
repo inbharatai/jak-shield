@@ -40,7 +40,7 @@ One prompt injection in a webpage → one `DROP TABLE` → one leaked SSN → on
 Sits at the MCP tool-call boundary. 13-stage decision pipeline:
 
 ⚡ Block destructive SQL / shell
-🩺 Redact PII (26 floor types + 4 NER + checksums)
+🩺 Redact PII (27 floor types + 4 NER + checksums)
 🧬 Detect injection (6 stages, 13 non-English languages plus English)
 🧲 Track taint across calls
 🔗 Detect attack chains

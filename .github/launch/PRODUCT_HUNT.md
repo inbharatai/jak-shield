@@ -12,7 +12,7 @@ PH wants a name, tagline, description, gallery, makers, topics. Below is the ful
 
 **Description (260 chars max for the listing preview):**
 
-> JAK Shield sits between any AI agent (Claude, OpenAI, Cursor) and the real tools it calls. Blocks destructive actions, redacts PII across 26 floor types (+4 NER-only via the Presidio booster), detects prompt injection in 13 non-English languages plus English, tracks taint, requires approval. Open-source. ~10 ms p95 per decision.
+> JAK Shield sits between any AI agent (Claude, OpenAI, Cursor) and the real tools it calls. Blocks destructive actions, redacts PII across 27 floor types (+4 NER-only via the Presidio booster), detects prompt injection in 13 non-English languages plus English, tracks taint, requires approval. Open-source. ~10 ms p95 per decision.
 
 **First comment (this is the most important field on PH — under 1000 chars):**
 
@@ -24,7 +24,7 @@ PH wants a name, tagline, description, gallery, makers, topics. Below is the ful
 >
 > What's in it today:
 > 🛡️ Deterministic policy engine (8 built-in rules)
-> 🩺 PII detection across 26 floor types (+4 NER-only via the Presidio booster) with checksum validators
+> 🩺 PII detection across 27 floor types (+4 NER-only via the Presidio booster) with checksum validators
 > 🧬 6-stage injection detection across 13 non-English languages plus English
 > 🧲 Cross-call taint tracking (novel for MCP)
 > 🔐 HMAC-signed decisions, capability tokens, audit trail

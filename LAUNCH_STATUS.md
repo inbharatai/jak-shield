@@ -1,6 +1,12 @@
 # Launch status — what I did, what's left, why
 
-Last updated: 2026-05-13.
+Last updated: 2026-07-04.
+
+> **Scope note (2026-07-04):** This runbook captures the v0.1 → v0.2 launch
+> window. v0.3.0 and v0.4.0 have since shipped (see `CHANGELOG.md` and
+> `.github/releases/`). The row-by-row steps below are still valid launch
+> actions — wherever a specific tag is named (e.g. Row 4 "Pin v0.1.0"), run
+> the same step against the current release tag (`v0.4.0`).
 
 Your sandbox is configured to block agent actions that publish under your
 identity on external systems (GitHub Discussions, repo settings, npm

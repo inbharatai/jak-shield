@@ -6,10 +6,10 @@ JAK Shield is a security gateway that sits between any MCP-compatible AI client 
 
 Every tool call goes through a deterministic policy pipeline before it touches Gmail, Postgres, GitHub, shell, or anything else. If it's risky, it gets blocked, redacted, queued for human approval, or rewritten into a safer alternative — and every decision is HMAC-signed and audit-logged.
 
-## What's actually in v0.1.0
+## What's actually in v0.4.0
 
 - 8 deterministic policy rules + RBAC + approval queue
-- 26 PII types (+4 NER-only via the Presidio booster) with cryptographic checksum validators (Luhn / Verhoeff / mod-97 IBAN / ABA / mod-11 NHS / CPF / CNPJ / SIN / NRIC / TFN / EIN / SWIFT / Bitcoin / Ethereum + more)
+- 27 PII types (+4 NER-only via the Presidio booster) with cryptographic checksum validators (Luhn / Verhoeff / mod-97 IBAN / ABA / mod-11 NHS / CPF / CNPJ / SIN / NRIC / TFN / EIN / SWIFT / Bitcoin / Ethereum + more)
 - 6-stage prompt-injection detection: regex + structural + Unicode confusables + base64/hex + spaced-letter de-spacing + multilingual (13 non-English languages plus English baseline)
 - Cross-call taint tracking with MinHash + n-gram fingerprinting — caught data flowing between tool calls in our adversarial bench, not aware of any other MCP gateway that does this
 - 19 attack-chain patterns with data-flow analysis + time-decay weighting
@@ -24,7 +24,7 @@ Every tool call goes through a deterministic policy pipeline before it touches G
 
 - **Not a substitute for a lawyer.** The compliance hints are hints. The disclaimer in the code is real and matters.
 - **Not benchmarked head-to-head against Lakera Guard or Nightfall AI.** I have not run a like-for-like comparison and won't claim to have. JAK Shield has a different shape: it's MCP-native, runs in-process or as a sidecar you control, is open source, and lets you read every line of every rule. That doesn't make it better at every job — it makes the comparison apples-to-oranges.
-- **Not battle-tested at scale.** v0.1.0 is day zero of public use. The test suite is broad (413 unit + integration tests across the engine, DLP, prompt-shield, observability, and end-to-end) and the bench is real, but production wear-in only comes from production.
+- **Not battle-tested at scale.** v0.4.0 is day zero of public use. The test suite is broad (413 unit + integration tests across the engine, DLP, prompt-shield, observability, and end-to-end) and the bench is real, but production wear-in only comes from production.
 - **Not a magic AI moderator.** The OpenAI classifier is an *advisor* that runs in parallel with the deterministic engine on a 1.5 s timeout. If the API is down, missing a key, or slow, the deterministic engine still produces the decision. Tests assert this.
 
 ## What I'd love help with
