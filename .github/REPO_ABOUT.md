@@ -10,7 +10,7 @@ the binding constraint.
 Paste this verbatim into Settings → General → About → Description:
 
 ```
-The MCP-native security layer between AI agents and the real tools they call. Deterministic policy engine + 6-stage prompt-injection scan + 27 PII types with checksum validators + cross-call taint tracking + signed decisions + block override with heightened scrutiny. MIT, 464 tests, 56/56 adversarial bench, enforced ESLint gate.
+The MCP-native security layer between AI agents and the real tools they call. Deterministic policy engine + 6-stage prompt-injection scan + 27 PII types with checksum validators + cross-call taint tracking + signed decisions + block override with heightened scrutiny. MIT, 471 tests, 56/56 adversarial bench, enforced ESLint gate.
 ```
 
 ### Alternative descriptions

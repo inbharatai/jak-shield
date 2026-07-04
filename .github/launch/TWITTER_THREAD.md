@@ -65,7 +65,7 @@ Three things I haven't seen anywhere else for MCP:
 **5/11 — the benchmark**
 
 📊 56/56 on a labelled adversarial corpus
-📊 464 unit + security tests passing
+📊 471 unit + security tests passing
 📊 p95 decision latency: ~10 ms (end-to-end through MCP stdio)
 📊 Throughput: ~165 dec/sec on stock CPU
 

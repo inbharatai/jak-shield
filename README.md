@@ -14,7 +14,7 @@ deterministic, signed, auditable, **< 50 ms p95 per decision**, and **real and l
 
 <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/inbharatai/jak-shield?style=flat-square&logo=github&color=7C3AED" alt="Release"/></a>
 <a href="../../actions"><img src="https://img.shields.io/github/actions/workflow/status/inbharatai/jak-shield/ci.yml?branch=main&label=CI&logo=github&style=flat-square" alt="CI"/></a>
-<img src="https://img.shields.io/badge/tests-464%20passing-brightgreen?style=flat-square" alt="Tests"/>
+<img src="https://img.shields.io/badge/tests-471%20passing-brightgreen?style=flat-square" alt="Tests"/>
 <img src="https://img.shields.io/badge/adversarial%20bench-56%2F56-brightgreen?style=flat-square" alt="Bench"/>
 <img src="https://img.shields.io/badge/p95%20latency-%3C50ms%20SLO-blue?style=flat-square" alt="Latency"/>
 <img src="https://img.shields.io/badge/build-34%2F34-brightgreen?style=flat-square" alt="Build"/>
@@ -461,7 +461,7 @@ Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mj
 | Suite | Result |
 |---|---|
 | Clean build | **34 / 34 build tasks** ✅ (37 workspace packages) |
-| Unit + security tests | **464 passing** — 195 risk-detectors · 75 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 19 core · 17 auth · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 6 approval-gateway ✅ |
+| Unit + security tests | **471 passing** — 195 risk-detectors · 75 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 19 core · 17 auth · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway ✅ |
 | Adversarial bench | **56 / 56 (100 %)** — 45 tool-call + 11 artifact ✅ |
 | Lint gate | `eslint . --ext .ts,.tsx --max-warnings=0` — 0 problems, enforced in CI ✅ |
 | Decision latency | **~200–1700 dec/sec** depending on load · p50 ~**0.5–4 ms** · p95 **<1 ms (idle) to ~19 ms (loaded)** · p99 up to ~**34 ms** ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |

@@ -6,18 +6,19 @@ All notable changes to JAK Shield are documented here. Format follows [Keep a Ch
 
 ### Fixed
 - **policy-engine:** risk-detector bridge now attaches compliance tags to BLOCK / REQUIRES_APPROVAL decisions. The tags were computed from `riskFindings` then dropped on the floor; they now flow through `signDecision()` and are HMAC-covered (regression-tested: flipping `compliance` invalidates the signature).
-- **deps:** closed 31 of 32 known Dependabot CVEs via `pnpm.overrides` + direct upgrades (vitest 2→3 critical, all high/moderate). The one remaining is a `@ai-sdk/provider-utils` LOW with no upstream patch — surfaced, not hidden. SheetJS `xlsx` moved to the SheetJS CDN tarball (npm caps at 0.18.5; API-compatible).
+- **adapters (cross-adapter REDACT PII-leak):** `redactDecision()` set `redactedArgs` at the top level of `PolicyDecision`, but `decisionToJson()` only serializes `provenance` (not the top-level field), and the vercel-ai / gemini / langchain `gate()` wrappers read `decision.provenance?.redactedArgs` in their redact-branch — which was always `undefined`. So on a REDACT decision every adapter fell back to forwarding the RAW args (with PII) to the wrapped tool. Fixed by carrying `redactedArgs` into `DecisionProvenance` in `decide()`'s `finish()` closure + adding the field to the type. All three adapters correct with zero adapter code changes. Regression-tested in the new vercel-ai integration test (fails before the fix: raw SSN forwarded; passes after: scrubbed args forwarded).
+- **deps:** closed 32 of 32 known Dependabot CVEs via `pnpm.overrides` + direct upgrades (vitest 2→3 critical, all high/moderate). The last remaining one — `@ai-sdk/provider-utils` Uncontrolled Resource Consumption (CVE-2026-8769, CVSS 4.3 LOW, Dependabot alert #7) — is now closed by migrating the vercel-ai adapter from `ai` v5 to v7, which pulls the patched `@ai-sdk/provider-utils` 5.0.5 (was 3.0.28). SheetJS `xlsx` moved to the SheetJS CDN tarball (npm caps at 0.18.5; API-compatible).
 
 ### Added
 - **lint gate:** a real, enforced ESLint pass — `eslint . --ext .ts,.tsx --max-warnings=0` is the root `lint` script (was the no-op `turbo run lint`) and runs in CI between typecheck and build. All 31 prior violations fixed (2 `as never` error casts, 11 `no-console` in CLI/example entry points, 18 unused imports/vars).
 - **tests:** real behavior tests for four previously-untested security-critical packages — `auth` (bcrypt + JWT session + RBAC scopes), `audit-log` (PII redaction on persistence, query filters, sink-failure swallowed), `approval-gateway` (in-memory queue lifecycle + expiry), `openai-classifier` (cache TTL/expiry, graceful degrade, cache short-circuit proven without network). +39 tests (413 → 464). No mocks of the unit under test.
+- **tests (vercel-ai adapter):** the first real integration test for `@jak-shield/vercel-ai` (previously zero tests). A real Node `http.Server` backed by the real policy engine (`decide`), DLP detectors (`detectPIIv2` / `detectPIIDeep`), and injection detector; real `JakShieldClient` over TCP loopback; real ai v7 `tool()` objects. 7 tests covering tool shape, `evaluate` BLOCK, `scan` SSN, `redact` SSN, and `gate()` block / allow / redact (the redact test is a proven regression guard for the PII-leak fix above). +7 tests (464 → 471). No mocks.
 
 ### Changed
-- Vercel AI SDK adapter migrated `ai` v4 → v5 (`parameters` → `inputSchema`, `Tool<any, any>` generic).
+- Vercel AI SDK adapter migrated `ai` v4 → v5 → v7 (`parameters` → `inputSchema`, `Tool<any, any>` generic; peerDep now `^6.0.0 || ^7.0.0`, devDep `^7.0.0`).
 
 ### Still honest gaps (not fixed here)
 - `mcp-server` and the connectors other than `social` have no dedicated unit tests (exercised by the integration suite only).
-- 1 LOW CVE with no upstream patch remains.
 - No SOC 2 / pentest / customer reference (pre-customer, by design).
 
 ## [0.4.0] — 2026-07-02
