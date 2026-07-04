@@ -16,7 +16,7 @@ deterministic, signed, auditable, **< 50 ms p95 per decision**, and **real and l
 <a href="../../actions"><img src="https://img.shields.io/github/actions/workflow/status/inbharatai/jak-shield/ci.yml?branch=main&label=CI&logo=github&style=flat-square" alt="CI"/></a>
 <img src="https://img.shields.io/badge/tests-464%20passing-brightgreen?style=flat-square" alt="Tests"/>
 <img src="https://img.shields.io/badge/adversarial%20bench-56%2F56-brightgreen?style=flat-square" alt="Bench"/>
-<img src="https://img.shields.io/badge/p95%20latency-~10ms-blue?style=flat-square" alt="Latency"/>
+<img src="https://img.shields.io/badge/p95%20latency-%3C50ms%20SLO-blue?style=flat-square" alt="Latency"/>
 <img src="https://img.shields.io/badge/build-34%2F34-brightgreen?style=flat-square" alt="Build"/>
 <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License"/>
 
@@ -311,7 +311,7 @@ flowchart LR
     SC -->|"signed RiskCase"| RP["Report / dashboard<br/>PDF · JSON · review"]
 ```
 
-**Latency:** end-to-end MCP stdio + serialization + policy + signing measures **p95 ~10 ms / p99 ~16 ms** on a typical loaded dev Windows host via `bench/perf-bench.mjs` (representative of 6 consecutive runs; drops further on an idle host). Varies with host load but stays well under the **50 ms p95 SLO** (~5× margin at typical load, more when idle). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
+**Latency:** end-to-end MCP stdio + serialization + policy + signing, measured by `bench/perf-bench.mjs` (it spawns the MCP server over stdio and round-trips `shield.evaluate_tool_call`). Observed **p95 from <1 ms (idle host) to ~19 ms (loaded)** and **p99 up to ~34 ms** across runs — the spread is host-load-driven, not engine variance — and every run stays well under the **50 ms p95 SLO that CI enforces** (the bench exits non-zero on regression). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
 ### The five outcomes
 
@@ -456,7 +456,7 @@ After every override-accept OR pause-end, the session enters **heightened scruti
 
 ## 📈 Test & benchmark results
 
-Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs` — run live on 2026-07-02.
+Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs` — run live on 2026-07-04.
 
 | Suite | Result |
 |---|---|
@@ -464,8 +464,8 @@ Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mj
 | Unit + security tests | **464 passing** — 195 risk-detectors · 75 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 19 core · 17 auth · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 6 approval-gateway ✅ |
 | Adversarial bench | **56 / 56 (100 %)** — 45 tool-call + 11 artifact ✅ |
 | Lint gate | `eslint . --ext .ts,.tsx --max-warnings=0` — 0 problems, enforced in CI ✅ |
-| Decision latency | ~**196 dec/sec** on an idle host · p50 ~**4 ms** · p95 ~**10–19 ms** · p99 ~**16–34 ms** ✅ (varies with host load — all well under the 50 ms SLO) |
-| Decision SLO | p95 < 50 ms — **~5× margin** at typical load (more when idle) |
+| Decision latency | **~200–1700 dec/sec** depending on load · p50 ~**0.5–4 ms** · p95 **<1 ms (idle) to ~19 ms (loaded)** · p99 up to ~**34 ms** ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
+| Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin ~2.6× (loaded) to 50× (idle) |
 
 <details>
 <summary><b>📊 Full benchmark breakdown</b></summary>
@@ -522,7 +522,7 @@ Compliance tags emitted: HIPAA: 2 · DPDP: 2 · FERPA: 1 · GDPR: 1 · CCPA: 1 �
 - ❌ **Not "better than Lakera / Nightfall."** Never measured head-to-head. They have ML-trained models we don't. We're shaped differently — MCP-native, deterministic, fully open.
 - ❌ **Real ≠ infallible.** Phase 3 made the detectors real and live, but a real RDAP lookup, a real OSV.dev query, a real Open Corporates officer graph, and real local-forensics are each still *one signal among many* — they raise confidence, they don't grant certainty. A tender that passes every check can still be crooked; a clean deepfake scan is never an authenticity verdict.
 - ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, and `openai-classifier` (all newly added). Still **no dedicated unit tests** for `mcp-server` and the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
-- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 ~10–19 ms on a typical dev host (well under the 50 ms SLO; faster when idle). The taint tracker + capability tokens are genuinely novel for MCP. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured.
+- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 <1 ms to ~19 ms depending on host load (well under the 50 ms SLO; faster when idle). The taint tracker + capability tokens are genuinely novel for MCP. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured.
 
 Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll be honest about what's ready and what isn't.
 
@@ -550,7 +550,7 @@ Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll b
 | Regulatory hints + citations | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
 | Self-hosted runtime | ✅ | ✅ | ❌ hosted | ❌ hosted | ❌ hosted | ✅ | ✅ |
 | Adversarial bench in repo | ✅ 56/56 | ❌ | ❌ | ❌ | ❌ | partial | partial |
-| End-to-end p95 latency | ✅ ~10 ms | n/a | 50–200 ms | unknown | network-bound | LLM-judge | varies |
+| End-to-end p95 latency | ✅ ~1–19 ms (load-dependent; 50 ms SLO enforced) | n/a | 50–200 ms | unknown | network-bound | LLM-judge | varies |
 | Pre-built MCP connectors | ✅ 13 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ = present and shipping · partial = narrower than the comparison column · ❌ = not present in current public docs as of writing
@@ -697,7 +697,7 @@ JAK Shield's PII patterns + RBAC primitives were lifted from [JAK Swarm](https:/
 
 <div align="center">
 
-**Built in the open · MCP-native · Real and live, no mocks · ~10 ms p95 per decision**
+**Built in the open · MCP-native · Real and live, no mocks · p95 well under the 50 ms SLO per decision**
 
 [⭐ Star this repo](../../) if JAK Shield saved your agent from doing something stupid.
 
