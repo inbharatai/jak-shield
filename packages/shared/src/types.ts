@@ -133,6 +133,13 @@ export interface DecisionProvenance {
   aggregateRiskScore: number;
   /** Whether the OpenAI classifier was consulted and what it said. */
   classifier?: { used: boolean; agreed: boolean; advice?: ClassifierAdvice | null };
+  /**
+   * Redacted args for a REDACT decision (PII/secrets scrubbed). Carried here so
+   * HTTP consumers (the vercel-ai / gemini / langchain adapters' gate() wrappers)
+   * receive the redacted payload through `decisionToJson`'s `provenance` and can
+   * forward it to the wrapped tool instead of the raw PII.
+   */
+  redactedArgs?: Record<string, unknown>;
   /** Behavioral baseline check, if applied. */
   anomaly?: { detected: boolean; score: number; baseline?: number; observed?: number };
   /** Cross-call chain analysis. */

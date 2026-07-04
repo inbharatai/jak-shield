@@ -167,6 +167,10 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
       evidence: [...evidence],
       decidedBy,
       aggregateRiskScore: Math.min(1, aggregateRisk),
+      // Carry redacted args into provenance so HTTP consumers (the adapter
+      // gate() wrappers) receive the scrubbed payload via decisionToJson and
+      // don't forward raw PII to the wrapped tool on a REDACT decision.
+      redactedArgs: d.redactedArgs,
       classifier: options.classifierAdvice !== undefined
         ? { used: !!options.classifierAdvice, agreed: options.classifierAdvice?.suggestedAction === d.action, advice: options.classifierAdvice }
         : undefined,
