@@ -54,6 +54,16 @@ JAK Shield is an open-source, MCP-native security layer that sits between **any 
 
 > **The human stays in control — but CRITICAL rules never yield.** `rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without a ticket, payment without idempotency, capability-token replay, offensive-cyber, prompt-injection input are **never overridable, never pausable, never disableable**. The user changes the request, not the verdict. Enforced in code: `NEVER_OVERRIDABLE_RULES` (`packages/policy-engine/src/block-override.ts`), `NEVER_PAUSABLE_RULES` (`packages/policy-engine/src/shield-pause.ts`) — both keyed to the *real* emitted rule IDs, so a CRITICAL-risk block is non-negotiable by construction, not just by intent. When the worst happens, the **Floodgate** ([below](#-floodgate--security-levels)) closes every non-read-only path in one move.
 
+### Works with non-AI tools too — it gates *actions*, not *AI clients*
+
+JAK Shield gates **tool calls**, not AI clients — so anything that routes an action through it is protected, AI or not. The same `RBAC → sec.gate → PII redaction → taint tracking → signed audit` pipeline applies regardless of who issued the call. Four universal entry points: **MCP** (any MCP client), **REST `POST /api/evaluate`** (any HTTP caller), **`proxy_tool_call` / HTTP / webhook connectors** (any custom tool), and the **browser extension** (any website).
+
+- **A CRM making calls** — Salesforce pushing a contact, HubSpot sending an email, an automation bulk-deleting leads: route those calls through `shield.proxy_tool_call`, the REST `POST /api/evaluate`, or the HTTP/webhook connector. A CRM emailing an external domain triggers PII review; a bulk delete trips the destructive-action rule; a write to a prod record can require approval. The CRM doesn't know or care that an AI isn't involved — the gate is on the *action*.
+- **A database using an AI API** — Postgres/Cockroach invoking an LLM via a function, or an app layer calling an AI API and writing results back: the `postgres` connector already gates SQL (blocks `DROP TABLE`, redacts PII in queries); the AI API call itself goes through the HTTP connector / `proxy_tool_call` for prompt-injection + PII checks; taint tracking carries *"this row came from untrusted LLM output"* across the call chain so downstream readers know not to trust it blindly.
+- **A web browser with an AI calling tool** — Edge/Chrome "AI in the browser", Arc, etc.: two layers — (1) the **Manifest-V3 browser extension** scans any website/URL/image for prompt injection, phishing, suspicious TLDs, and embedded creds; (2) the browser's AI tool calls can be proxied through Shield's MCP/HTTP gateway so destructive or PII-leaking actions are gated before they execute.
+
+If it can speak MCP or POST JSON to `/api/evaluate`, JAK Shield can gate it.
+
 ---
 
 ## ⚡ 30-second demo
