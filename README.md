@@ -314,7 +314,7 @@ flowchart LR
     SC -->|"signed RiskCase"| RP["Report / dashboard<br/>PDF · JSON · review"]
 ```
 
-**Latency:** end-to-end MCP stdio + serialization + policy + signing, measured by `bench/perf-bench.mjs` (it spawns the MCP server over stdio and round-trips `shield.evaluate_tool_call`). Observed **p95 from ~1 ms (idle host) to ~19 ms (loaded)** and **p99 up to ~34 ms** across runs — the spread is host-load-driven, not engine variance — and every run stays well under the **50 ms p95 SLO that CI enforces** (the bench exits non-zero on regression). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
+**Latency:** end-to-end MCP stdio + serialization + policy + signing, measured by `bench/perf-bench.mjs` (it spawns the MCP server over stdio and round-trips `shield.evaluate_tool_call`). Observed **p95 ~1–2 ms** and **p99 ~2 ms** (max ~4 ms) across runs — the spread is host-load-driven, not engine variance — and every run stays well under the **50 ms p95 SLO that CI enforces** (the bench exits non-zero on regression). Full architecture: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
 ### The five outcomes
 
@@ -451,7 +451,7 @@ After every override-accept OR pause-end, the session enters **heightened scruti
 **Tuning** (all pure code constants — operators can fork + tune; tenants can't loosen via API):
 - Override TTL + scrutiny window — `scrutinyCalls` / `ttlSeconds` in `block-override.ts`
 - Pause max duration — `MAX_PAUSE_MS` (hard-capped 60 min) in `shield-pause.ts`
-- Scrutiny thresholds — `SCRUTINI_THRESHOLDS` in `heightened-scrutiny.ts`
+- Scrutiny thresholds — `SCRUTINY_THRESHOLDS` in `heightened-scrutiny.ts`
 - Never-overridable / never-pausable rule lists — `block-override.ts` / `shield-pause.ts` (security-impacting to change)
 
 </details>
@@ -539,8 +539,8 @@ Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mj
 | Unit + security tests | **551 passing** — 211 risk-detectors · 109 policy-engine · 60 dlp · 43 e2e security · 27 prompt-injection · 25 core · 17 auth · 12 mcp-server · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway ✅ |
 | Adversarial bench | **56 / 56 (100 %)** — 45 tool-call + 11 artifact ✅ |
 | Lint gate | `eslint . --ext .ts,.tsx --max-warnings=0` — 0 problems, enforced in CI ✅ |
-| Decision latency | **~109 dec/sec** · p50 **~8.5 ms** · p95 **~16 ms** · p99 **~23 ms** · max ~48 ms ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
-| Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin ~3× on a loaded host, far more when idle |
+| Decision latency | **~1300–1700 dec/sec** · p50 **~0.5 ms** · p95 **~1–2 ms** · p99 **~2 ms** · max ~4 ms ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
+| Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin >30× on this host, wider when idle |
 
 <details>
 <summary><b>📊 Full benchmark breakdown</b></summary>
@@ -597,7 +597,7 @@ Compliance tags emitted: HIPAA: 2 · DPDP: 2 · FERPA: 1 · GDPR: 1 · CCPA: 1 �
 - ❌ **Not "better than Lakera / Nightfall."** Never measured head-to-head. They have ML-trained models we don't. We're shaped differently — MCP-native, deterministic, fully open.
 - ❌ **Real ≠ infallible.** Phase 3 made the detectors real and live, but a real RDAP lookup, a real OSV.dev query, a real Open Corporates officer graph, and real local-forensics are each still *one signal among many* — they raise confidence, they don't grant certainty. A tender that passes every check can still be crooked; a clean deepfake scan is never an authenticity verdict.
 - ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, `openai-classifier`, and `mcp-server`. v0.5 adds real tests for the floodgate gate (20), the security-level module (16), the signed-audit helper (6), the local-AI booster contract (14), the floodgate MCP tools (6), and a real Fastify HTTP integration of the `/api/floodgate` control plane (12) — no mocks, the real route lifecycle via `app.inject()`. Still **no dedicated unit tests** for the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
-- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 ~16 ms on a loaded host (well under the 50 ms SLO; faster when idle). The taint tracker + capability tokens are genuinely novel for MCP. The Floodgate closes every dangerous path in one move and survives restarts. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured. The local-AI booster is an off-by-default seam — no model is downloaded, no runtime dependency is added, and it can only escalate.
+- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 ~1–2 ms (well under the 50 ms SLO; host-load-dependent). The taint tracker + capability tokens are genuinely novel for MCP. The Floodgate closes every dangerous path in one move and survives restarts. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured. The local-AI booster is an off-by-default seam — no model is downloaded, no runtime dependency is added, and it can only escalate.
 
 Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll be honest about what's ready and what isn't.
 
@@ -626,7 +626,7 @@ Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll b
 | Regulatory hints + citations | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
 | Self-hosted runtime | ✅ | ✅ | ❌ hosted | ❌ hosted | ❌ hosted | ✅ | ✅ |
 | Adversarial bench in repo | ✅ 56/56 | ❌ | ❌ | ❌ | ❌ | partial | partial |
-| End-to-end p95 latency | ✅ ~1–19 ms (load-dependent; 50 ms SLO enforced) | n/a | 50–200 ms | unknown | network-bound | LLM-judge | varies |
+| End-to-end p95 latency | ✅ ~1–2 ms (load-dependent; 50 ms SLO enforced) | n/a | 50–200 ms | unknown | network-bound | LLM-judge | varies |
 | Pre-built MCP connectors | ✅ 13 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ = present and shipping · partial = narrower than the comparison column · ❌ = not present in current public docs as of writing
