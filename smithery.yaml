@@ -11,9 +11,16 @@ displayName: JAK Shield
 description: >
   Universal security gateway for AI agents. Sits between any MCP client
   (Claude, OpenAI, Cursor, VS Code) and the real tools — blocks destructive
-  actions, redacts PII across 28 types, detects prompt injection across 13
-  non-English languages, tracks taint across calls, requires human approval.
-  HMAC-signed decisions, capability tokens, regulatory hints. Open-source MIT.
+  actions, redacts PII across 27 types (+12 secret types), detects prompt
+  injection across 13 non-English languages, tracks taint across calls,
+  requires human approval. HMAC-signed decisions, capability tokens,
+  regulatory hints, tamper-evident audit. v0.5 adds a Floodgate — a
+  one-click, restart-surviving lockdown that closes every non-read-only
+  execution path (shell destructive, DB mutation, payment, prod deploy,
+  credential export, mass email, external/connector write, social publish),
+  with admin-only reopen and signed floodgate audit events. 41 shield.*
+  tools + 13 protected connectors. Optional escalate-only local-AI booster
+  seam (off by default, no model download). Open-source MIT.
 homepage: https://github.com/inbharatai/jak-shield
 license: MIT
 icon: https://raw.githubusercontent.com/inbharatai/jak-shield/main/.github/assets/jak-shield-banner.svg
