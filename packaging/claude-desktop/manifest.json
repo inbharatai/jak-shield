@@ -2,18 +2,18 @@
   "manifest_version": "0.1",
   "name": "jak-shield",
   "display_name": "JAK Shield",
-  "version": "0.1.0",
-  "description": "Universal MCP security gateway. Every AI tool call passes through Shield first — input/output scanning, prompt-injection detection, PII redaction, deterministic policy engine, human-in-the-loop approvals, and full audit trail.",
+  "version": "0.5.0",
+  "description": "Universal security gateway for AI agents. Sits between any MCP client (Claude, OpenAI, Cursor, VS Code) and the real tools — blocks destructive actions, redacts PII across 27 types (+12 secret types), detects prompt injection across 13 non-English languages, tracks taint across calls, requires human approval. HMAC-signed decisions, capability tokens, regulatory hints, tamper-evident audit. v0.5 adds a Floodgate — a one-click, restart-surviving lockdown that closes every non-read-only execution path, with admin-only reopen and signed floodgate audit events. 41 shield.* tools + 13 protected connectors. Open-source MIT.",
   "author": {
     "name": "JAK Shield",
-    "email": "support@jakshield.ai"
+    "email": "info@inbharat.ai"
   },
   "license": "MIT",
   "server": {
     "type": "node",
-    "entry_point": "server/index.js",
+    "entry_point": "server/stdio.cjs",
     "mcp_config": {
-      "command": "${__dirname}/server/index.js",
+      "command": "${__dirname}/server/stdio.cjs",
       "args": [],
       "env": {
         "SHIELD_DEFAULT_TENANT_ID": "claude-desktop",

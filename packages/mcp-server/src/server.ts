@@ -1,5 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { zodToJsonSchema } from './zod-to-json.js';
 import { SHIELD_TOOLS } from './shield-tools.js';
 import { listConnectorTools } from '@jak-shield/connectors-registry';
@@ -10,6 +12,15 @@ import { getDurableSettingsStore } from '@jak-shield/approval-gateway';
 import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
 
 const log = createLogger('mcp-server');
+
+// Read the version from the adjacent mcp-server package.json so the MCP
+// serverInfo stays in sync with the release. In dev (ESM, tsc) import.meta.url
+// is this file's URL; in the esbuild .mcpb bundle (CJS) import.meta.url is
+// empty, so we fall back to the CJS __filename global esbuild preserves. The
+// build writes package.json next to server/, so ../package.json resolves in
+// both layouts.
+const here = import.meta.url || (typeof __filename !== 'undefined' ? pathToFileURL(__filename).href : '');
+const SERVER_VERSION: string = here ? createRequire(here)('../package.json').version : '0.0.0-dev';
 
 let connectorsRegistered = false;
 function ensureConnectors(): void {
@@ -44,7 +55,7 @@ export function createShieldServer(): Server {
   ensureConnectors();
 
   const server = new Server(
-    { name: 'jak-shield', version: '0.1.0' },
+    { name: 'jak-shield', version: SERVER_VERSION },
     { capabilities: { tools: {} } },
   );
 
