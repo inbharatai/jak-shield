@@ -76,4 +76,12 @@ export enum AuditAction {
   CREDENTIAL_DECRYPT_FAILURE = 'CREDENTIAL_DECRYPT_FAILURE',
   SUBSCRIPTION_UPDATED = 'SUBSCRIPTION_UPDATED',
   BILLING_WEBHOOK_RECEIVED = 'BILLING_WEBHOOK_RECEIVED',
+  /** Security-level (normal/strict/paranoid/floodgate) transition. */
+  SECURITY_LEVEL_CHANGED = 'SECURITY_LEVEL_CHANGED',
+  /** Floodgate hard-lock engaged (level → floodgate). */
+  FLOODGATE_ENTERED = 'FLOODGATE_ENTERED',
+  /** Floodgate hard-lock released (level ← floodgate). */
+  FLOODGATE_EXITED = 'FLOODGATE_EXITED',
+  /** A tool call was blocked because the floodgate was closed. */
+  FLOODGATE_BLOCKED_CALL = 'FLOODGATE_BLOCKED_CALL',
 }

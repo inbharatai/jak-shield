@@ -1,6 +1,7 @@
 import { AuditAction, AuditSeverity, DecisionAction, RiskLevel, UserRole } from '@jak-shield/shared';
 import type { PolicyDecision, ToolCallContext, ToolCallRequest, ToolExecutionResult } from '@jak-shield/shared';
 import { decide } from '@jak-shield/policy-engine';
+import { getLocalAiBooster, applyLocalAiAdvice } from '@jak-shield/policy-engine';
 import { classify, isClassifierConfigured } from '@jak-shield/openai-classifier';
 import { getAuditLogger } from '@jak-shield/audit-log';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
@@ -112,31 +113,61 @@ export async function evaluateAndMaybeExecute(
 
   const decision = decide(req, { classifierAdvice: advice, approvalThreshold: options.approvalThreshold });
 
+  // Optional local-AI risk booster — escalate-only, off by default. Never
+  // consulted on a BLOCK (so it cannot allow a blocked action); never lowers
+  // risk; may raise risk or convert an ALLOW to REQUIRES_APPROVAL. Disabled
+  // unless JAK_LOCAL_AI_ENABLED=true + SHIELD_LOCAL_AI_URL. See local-ai.ts.
+  const booster = getLocalAiBooster();
+  let finalDecision = decision;
+  if (booster && decision.action !== DecisionAction.BLOCK) {
+    const localAdvice = await booster.advise(req, decision);
+    const escalated = applyLocalAiAdvice(decision, localAdvice);
+    if (escalated !== decision) {
+      const localAiMeta = (escalated.metadata?.localAi ?? undefined) as { notes?: string[] } | undefined;
+      await audit.log({
+        tenantId: req.context.tenantId,
+        action: AuditAction.POLICY_DECISION,
+        severity: AuditSeverity.INFO,
+        resource: req.toolName,
+        details: {
+          requestId: req.context.requestId,
+          localAi: true,
+          notes: localAiMeta?.notes,
+          fromAction: decision.action,
+          fromRisk: decision.risk,
+          toAction: escalated.action,
+          toRisk: escalated.risk,
+        },
+      });
+    }
+    finalDecision = escalated;
+  }
+
   await audit.log({
     tenantId: req.context.tenantId,
     userId: req.context.userId,
     action: AuditAction.POLICY_DECISION,
-    severity: severityFor(decision.action),
+    severity: severityFor(finalDecision.action),
     resource: req.toolName,
     details: {
-      action: decision.action,
-      rule: decision.rule,
-      risk: decision.risk,
-      reason: decision.reason,
+      action: finalDecision.action,
+      rule: finalDecision.rule,
+      risk: finalDecision.risk,
+      reason: finalDecision.reason,
       requestId: req.context.requestId,
     },
   });
 
-  switch (decision.action) {
+  switch (finalDecision.action) {
     case DecisionAction.BLOCK: {
       await audit.log({
         tenantId: req.context.tenantId,
         action: AuditAction.TOOL_CALL_BLOCKED,
         severity: AuditSeverity.WARN,
         resource: req.toolName,
-        details: { reason: decision.reason, rule: decision.rule, requestId: req.context.requestId },
+        details: { reason: finalDecision.reason, rule: finalDecision.rule, requestId: req.context.requestId },
       });
-      return { decision };
+      return { decision: finalDecision };
     }
     case DecisionAction.REQUIRES_APPROVAL: {
       const queue = getApprovalQueue();
@@ -145,27 +176,27 @@ export async function evaluateAndMaybeExecute(
         userId: req.context.userId,
         agentId: req.context.agentId,
         toolName: req.toolName,
-        argsRedacted: decision.redactedArgs ?? redactedArgs,
-        reason: decision.reason,
-        rule: decision.rule,
-        risk: decision.risk,
+        argsRedacted: finalDecision.redactedArgs ?? redactedArgs,
+        reason: finalDecision.reason,
+        rule: finalDecision.rule,
+        risk: finalDecision.risk,
       });
       await audit.log({
         tenantId: req.context.tenantId,
         action: AuditAction.APPROVAL_REQUESTED,
         severity: AuditSeverity.WARN,
         resource: req.toolName,
-        details: { approvalId: created.id, reason: decision.reason },
+        details: { approvalId: created.id, reason: finalDecision.reason },
       });
       // Re-sign so the approvalId mutation is covered by the signature.
       // Without this, downstream verifyDecisionSignature() sees a canonical
       // form that includes approvalId but a signature computed without it.
-      const withApproval = signDecision({ ...decision, approvalId: created.id });
+      const withApproval = signDecision({ ...finalDecision, approvalId: created.id });
       return { decision: withApproval };
     }
     case DecisionAction.REWRITE: {
       // The agent should re-issue the safe alternative; we don't auto-execute.
-      return { decision };
+      return { decision: finalDecision };
     }
     case DecisionAction.REDACT:
     case DecisionAction.ALLOW: {
@@ -174,16 +205,16 @@ export async function evaluateAndMaybeExecute(
       // rewrite_safe_action) and apps/api /evaluate with execute:false never
       // trigger the real tool's side effects (file writes, DB calls, emails).
       if (options.enableExecution === false) {
-        return { decision };
+        return { decision: finalDecision };
       }
       const tool = getConnectorTool(req.toolName);
       if (!tool) {
         return {
-          decision: { ...decision },
+          decision: { ...finalDecision },
           result: { success: false, error: `Tool '${req.toolName}' is not a registered connector. Use shield.evaluate_tool_call only.` },
         };
       }
-      const argsToUse = decision.redactedArgs ?? req.args ?? {};
+      const argsToUse = finalDecision.redactedArgs ?? req.args ?? {};
       const requiredEnv = options.requiredCredentials ?? envFor(req.toolName);
 
       const runner = async () => {
@@ -199,7 +230,7 @@ export async function evaluateAndMaybeExecute(
           });
           return { success: false, error: (err as Error).message };
         }
-        return runConnectorWithSanitization(tool, argsToUse, req.context, decision);
+        return runConnectorWithSanitization(tool, argsToUse, req.context, finalDecision);
       };
 
       const result = requiredEnv.length > 0 && process.env.DATABASE_URL
@@ -218,7 +249,7 @@ export async function evaluateAndMaybeExecute(
           error: result.error,
         },
       });
-      return { decision, result };
+      return { decision: finalDecision, result };
     }
   }
 }

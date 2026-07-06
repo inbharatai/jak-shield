@@ -4,6 +4,7 @@ export * from './scan.js';
 export * from './policy-mode.js';
 export * from './watchlists.js';
 export * from './score.js';
+export * from './security-level.js';
 // Durable settings store — only the store-specific surface (the cache getters
 // + mutators are already re-exported via watchlists.js / policy-mode.js, so
 // `export *` here would collide on those names).
@@ -22,6 +23,10 @@ export {
   saveTenantWatchlists,
   loadTenantPolicyMode,
   saveTenantPolicyMode,
+  loadTenantSecurityLevel,
+  saveTenantSecurityLevel,
+  getCurrentSecurityLevel,
+  setCurrentSecurityLevel,
   loadTenantReviews,
   saveTenantReview,
   type SettingsStore,

@@ -10,6 +10,7 @@ const sections: { heading: string; links: { href: string; label: string }[] }[] 
     heading: 'Operate',
     links: [
       { href: '/dashboard', label: 'Overview' },
+      { href: '/floodgate', label: 'Floodgate' },
       { href: '/approvals', label: 'Approvals' },
       { href: '/audit', label: 'Audit log' },
       { href: '/audit-search', label: 'Audit search' },

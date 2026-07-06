@@ -33,6 +33,7 @@ import { isUnderScrutiny } from './heightened-scrutiny.js';
  * regulatory-bright-line cases.
  */
 const NEVER_OVERRIDABLE_RULES = new Set<string>([
+  // Aspirational sub-IDs kept for wording/history (harmless if unmatched).
   'dangerous-shell-fork-bomb',
   'dangerous-shell-disk-wipe',
   'dangerous-shell-recursive-root-delete',
@@ -43,6 +44,25 @@ const NEVER_OVERRIDABLE_RULES = new Set<string>([
   'production-deploy-no-ticket',
   'capability-token-replay',
   'capability-token-tampered',
+  // Actually-emitted rule IDs (the names rules + decide() stages emit). These
+  // are the critical / irreversible / regulatory-bright-line cases that must
+  // NEVER be overridable regardless of how the RiskLevel was set. Without these
+  // the set above rarely matched and the CRITICAL-risk fallback did the real
+  // gating — so a HIGH-risk `dangerous-sql` or `payment` was technically
+  // overridable. Adding the real IDs makes "critical rules never overridable"
+  // true in code, not just by the CRITICAL fallback.
+  'dangerous-shell',
+  'dangerous-sql',
+  'payment',
+  'production-deploy',
+  'prompt-injection-input',
+  'offensive-cyber',
+  'rbac-tool-execute',
+  'attack-chain',
+  'taint-flow',
+  // Security-level / floodgate gates — a lockdown block is never overridable.
+  'floodgate-blocked-call',
+  'security-level-blocked',
 ]);
 
 /**

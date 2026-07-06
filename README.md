@@ -8,13 +8,13 @@
 
 One prompt injection. One hallucinated `DROP TABLE`. One forged tender. One leaked SSN.<br/>
 JAK Shield intercepts every tool call *and* scores every artifact before harm happens —<br/>
-deterministic, signed, auditable, **< 50 ms p95 per decision**, and **real and live — no mocks**.
+deterministic, signed, auditable, **< 50 ms p95 per decision**, with a one-click **Floodgate** lockdown, and **real and live — no mocks**.
 
 <br/>
 
 <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/inbharatai/jak-shield?style=flat-square&logo=github&color=7C3AED" alt="Release"/></a>
 <a href="../../actions"><img src="https://img.shields.io/github/actions/workflow/status/inbharatai/jak-shield/ci.yml?branch=main&label=CI&logo=github&style=flat-square" alt="CI"/></a>
-<img src="https://img.shields.io/badge/tests-477%20passing-brightgreen?style=flat-square" alt="Tests"/>
+<img src="https://img.shields.io/badge/tests-551%20passing-brightgreen?style=flat-square" alt="Tests"/>
 <img src="https://img.shields.io/badge/adversarial%20bench-56%2F56-brightgreen?style=flat-square" alt="Bench"/>
 <img src="https://img.shields.io/badge/p95%20latency-%3C50ms%20SLO-blue?style=flat-square" alt="Latency"/>
 <img src="https://img.shields.io/badge/build-34%2F34-brightgreen?style=flat-square" alt="Build"/>
@@ -52,7 +52,7 @@ JAK Shield is an open-source, MCP-native security layer that sits between any AI
 - **Tool-call gateway** — every `gmail.send_email`, `postgres.query`, shell command, payment, social post passes through a 13-stage deterministic engine that can `allow` / `redact` / `requires_approval` / `block` / `rewrite`.
 - **Universal risk detector** — scan tenders, emails, source code, URLs, and media for scams, procurement fraud, hardcoded secrets, phishing, and unsafe code. Real engines, real live sources, no mocks.
 
-> **The human stays in control — but CRITICAL rules never yield.** `rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without a ticket, payment without idempotency, capability-token replay, offensive-cyber, prompt-injection input are **never overridable, never pausable**. The user changes the request, not the verdict. Enforced in code: `NEVER_OVERRIDABLE_RULES` (`packages/policy-engine/src/block-override.ts`), `NEVER_PAUSABLE_RULES` (`packages/policy-engine/src/shield-pause.ts`).
+> **The human stays in control — but CRITICAL rules never yield.** `rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without a ticket, payment without idempotency, capability-token replay, offensive-cyber, prompt-injection input are **never overridable, never pausable, never disableable**. The user changes the request, not the verdict. Enforced in code: `NEVER_OVERRIDABLE_RULES` (`packages/policy-engine/src/block-override.ts`), `NEVER_PAUSABLE_RULES` (`packages/policy-engine/src/shield-pause.ts`) — both keyed to the *real* emitted rule IDs, so a CRITICAL-risk block is non-negotiable by construction, not just by intent. When the worst happens, the **Floodgate** ([below](#-floodgate--security-levels)) closes every non-read-only path in one move.
 
 ---
 
@@ -87,7 +87,7 @@ pnpm install && pnpm build
 node scripts/install-claude-desktop-mcp.mjs   # auto-wires Claude Desktop
 ```
 
-Restart Claude Desktop, ask *"What jak-shield tools do you have?"* — you'll see **37 `shield.*` tools** + 13 protected connectors. Start the API + dashboard:
+Restart Claude Desktop, ask *"What jak-shield tools do you have?"* — you'll see **41 `shield.*` tools** + 13 protected connectors. Start the API + dashboard:
 
 ```bash
 export JAK_SHIELD_DECISION_HMAC="$(openssl rand -hex 32)"   # signing secret (required)
@@ -199,6 +199,8 @@ Every capability ships, is tested, and runs in the adversarial benchmark.
 | 🛰️ | **Production ops** | Prometheus `/metrics` · token-bucket rate limiting · per-connector circuit breakers · graceful shutdown · boot-time dev-secret refusal |
 | 🛂 | **Block override + scrutiny** *(v0.2)* | Overridable blocks surface what/why/worst-case · CRITICAL never overridable · one-strike heightened-scrutiny window |
 | ⏸️ | **Pause + auto-resume** *(v0.3)* | Bounded 1–60 min · CRITICAL still fire · auto-expiry · mandatory scrutiny on exit · audit-logged |
+| 🚪 | **Floodgate + security levels** *(v0.5)* | `normal → strict → paranoid → floodgate` harden the DECISION layer. Floodgate hard-blocks every non-read-only path (shell destructive, DB mutation, payment, prod deploy, credential export, mass email, external/connector write, social publish, exfiltration). Persists across restarts. Signed audit: `security_level.changed` · `floodgate.entered` · `floodgate.exited` · `floodgate.blocked_call`. See [below](#-floodgate--security-levels) |
+| 🧠 | **Optional local-AI booster** *(v0.5, off by default)* | Future-ready seam only — no model download, no runtime dep. Env-gated (`JAK_LOCAL_AI_ENABLED` + `SHIELD_LOCAL_AI_URL`). Escalate-only: can raise risk or convert ALLOW→REQUIRES_APPROVAL, **never** un-block or lower risk. Never on the sync `decide()` path |
 | 🌐 | **Universal risk detectors** *(v0.3)* | Real + live artifact scanning — see [below](#-universal-risk-detectors--real-and-live-no-mocks) |
 
 ---
@@ -301,7 +303,8 @@ flowchart LR
     C --> J["Anomaly<br/>EWMA + z-score"]
     C --> K["RBAC + threshold"]
     C --> L["OpenAI classifier<br/>advisor"]
-    C --> M["HMAC sign"]
+    C --> SG["Security gate<br/>normal/strict/paranoid/floodgate"]
+    SG --> M["HMAC sign"]
     M --> N["Connector<br/>Gmail · GitHub · SQL · Shell · …"]
     M --> O["Approval queue"]
     M --> P["Audit log"]
@@ -443,6 +446,7 @@ After every override-accept OR pause-end, the session enters **heightened scruti
 | `SCRUTINY_STARTED` / `_WARNING` / `_ENDED` | Scrutiny window | WARN / INFO |
 | `PII_DETECTED` / `PII_REDACTED` / `INJECTION_DETECTED` | Detector finding | INFO / WARN |
 | `BILLING_WEBHOOK_RECEIVED` / `SUBSCRIPTION_UPDATED` | Real Stripe webhook verified | INFO |
+| `SECURITY_LEVEL_CHANGED` / `FLOODGATE_ENTERED` / `FLOODGATE_EXITED` / `FLOODGATE_BLOCKED_CALL` *(v0.5)* | Security-level / floodgate lifecycle — HMAC-signed | WARN / CRITICAL |
 
 **Tuning** (all pure code constants — operators can fork + tune; tenants can't loosen via API):
 - Override TTL + scrutiny window — `scrutinyCalls` / `ttlSeconds` in `block-override.ts`
@@ -454,18 +458,89 @@ After every override-accept OR pause-end, the session enters **heightened scruti
 
 ---
 
+## 🚪 Floodgate & security levels
+
+A **security level** hardens the DECISION layer (the deterministic `decide()` pipeline) — distinct from policy *mode* (which tunes the SCAN layer). Four levels, tightening in order:
+
+| Level | What hardens at the decision layer |
+|---|---|
+| `normal` | Nothing — byte-identical to the un-gated engine (bench + tests unchanged). |
+| `strict` | HIGH / CRITICAL `allow` → `requires_approval`. |
+| `paranoid` | DESTRUCTIVE hard-blocked. WRITE / EXTERNAL_SIDE_EFFECT `allow` → `requires_approval`. |
+| `floodgate` | **Every non-read-only path is hard-blocked.** Reads still pass. |
+
+### Floodgate — the emergency lockdown
+
+One action closes every dangerous execution path at once:
+
+- shell destructive commands (`rm -rf /`, `mkfs`, fork bomb)
+- database mutation (`DROP TABLE`, `TRUNCATE`, `GRANT SUPERUSER`)
+- payment without idempotency
+- production deploy without a ticket
+- credential export (`.ssh`, `.aws/credentials`, `.git/config`)
+- mass / external email
+- external write + connector write (Gmail, GitHub, Slack, social, webhooks)
+- social publish
+- exfiltration-like flows (tainted-untrusted data reaching external sinks)
+
+The lockdown is **durable** — the level is written through to the settings store (in-memory, JSON file, or Prisma) so a process restart does **not** lift it. Critical rules remain non-disableable, non-pausable, and non-overridable throughout.
+
+### Dashboard + control plane
+
+The dashboard (`/floodgate`) shows the current level, lock status, the reason + actor for the current level, recent blocked calls, and the signed audit trail with live signature verification. Controls:
+
+- **Security level control** — pick a level + reason, apply (any operator+).
+- **Emergency: Close Floodgate** — any authenticated user (an emergency must not wait on admin role resolution). Reason ≥ 8 chars.
+- **Reopen Floodgate** — **admin-only** (`TENANT_ADMIN`+), mandatory reason, drops to `paranoid` by default (stay cautious) or `normal`/`strict`.
+
+Same controls over MCP (`shield.set_security_level`, `shield.get_security_level`, `shield.close_floodgate`, `shield.reopen_floodgate`) and REST (`/api/floodgate/status|level|close|reopen|blocked|audit`).
+
+### Signed audit events
+
+Every transition emits a tamper-evident, HMAC-signed audit event (mirroring the decision signing with key rotation):
+
+| Event | When |
+|---|---|
+| `SECURITY_LEVEL_CHANGED` | Any level change (always) |
+| `FLOODGATE_ENTERED` | Crossing into `floodgate` |
+| `FLOODGATE_EXITED` | Crossing out of `floodgate` |
+| `FLOODGATE_BLOCKED_CALL` | Each call the floodgate hard-blocks (counter + ring buffer of last 100) |
+
+```jsonc
+// Close the floodgate from the agent side
+{ "tool": "shield.close_floodgate", "args": { "reason": "exfiltration in progress from prod DB" } }
+// → { "ok": true, "from": "normal", "status": { "level": "floodgate", "locked": true, "blocked_call_count": 0 } }
+
+// Every non-read call while locked is hard-blocked + recorded
+{ "tool": "shield.proxy_tool_call", "args": { "tool_name": "github.merge_pr", "args": { "pr": 42 } } }
+// → { "action": "block", "rule": "floodgate-blocked-call", "risk": "CRITICAL",
+//     "reason": "Floodgate active — destructive path \"github.merge_pr\" is closed. Reopen the floodgate (admin) to resume.",
+//     "metadata": { "securityLevel": "floodgate", "floodgate": { "blocked": true, "riskClass": "DESTRUCTIVE", "originalAction": "allow" } } }
+
+// Admin reopens, with a written all-clear
+{ "tool": "shield.reopen_floodgate", "args": { "reason": "threat contained, no data left the perimeter", "target": "paranoid" } }
+```
+
+**Floodgate blocks are never pausable and never overridable** — `floodgate-blocked-call` / `security-level-blocked` / `security-level-approval` are in both `NEVER_PAUSABLE_RULES` and `NEVER_OVERRIDABLE_RULES`, and the block is CRITICAL. Code: `packages/policy-engine/src/security-gate.ts`, `packages/risk-detectors/src/shared/security-level.ts`.
+
+### Optional local-AI booster (future-ready, off by default)
+
+A seam — not an integration. `JAK_LOCAL_AI_ENABLED=true` + `SHIELD_LOCAL_AI_URL` point at an operator-supplied local model (Ollama, vLLM, an on-prem gateway). Until then `getLocalAiBooster()` returns `null` and the evaluate layer short-circuits. **No model is downloaded, no runtime dependency is installed** (platform `fetch` only). The booster is async, lives in the evaluate layer only (never on the sync `decide()` path), and is **escalate-only**: it may raise risk or convert an `allow` into `requires_approval`, and is never consulted on a `block` — so it cannot allow a blocked action by construction. Code: `packages/policy-engine/src/local-ai.ts`.
+
+---
+
 ## 📈 Test & benchmark results
 
-Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs` — run live on 2026-07-04.
+Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs` — run live on 2026-07-06.
 
 | Suite | Result |
 |---|---|
 | Clean build | **34 / 34 build tasks** ✅ (37 workspace packages) |
-| Unit + security tests | **477 passing** — 195 risk-detectors · 75 policy-engine · 60 dlp · 31 e2e security · 27 prompt-injection · 19 core · 17 auth · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway · 6 mcp-server ✅ |
+| Unit + security tests | **551 passing** — 211 risk-detectors · 109 policy-engine · 60 dlp · 43 e2e security · 27 prompt-injection · 25 core · 17 auth · 12 mcp-server · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway ✅ |
 | Adversarial bench | **56 / 56 (100 %)** — 45 tool-call + 11 artifact ✅ |
 | Lint gate | `eslint . --ext .ts,.tsx --max-warnings=0` — 0 problems, enforced in CI ✅ |
-| Decision latency | **~200–1700 dec/sec** depending on load · p50 ~**0.5–4 ms** · p95 **~1 ms (idle) to ~19 ms (loaded)** · p99 up to ~**34 ms** ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
-| Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin ~2.6× (loaded) to 50× (idle) |
+| Decision latency | **~109 dec/sec** · p50 **~8.5 ms** · p95 **~16 ms** · p99 **~23 ms** · max ~48 ms ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
+| Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin ~3× on a loaded host, far more when idle |
 
 <details>
 <summary><b>📊 Full benchmark breakdown</b></summary>
@@ -521,8 +596,8 @@ Compliance tags emitted: HIPAA: 2 · DPDP: 2 · FERPA: 1 · GDPR: 1 · CCPA: 1 �
 - ❌ **No SOC 2, no pentest, no customer reference yet.** Pre-customer, by design — open-source first. The full roadmap is in [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md). Most *technical* controls auditors check are already shipping (RBAC, encryption at rest, HMAC-signed decisions, tamper-evident audit, multi-window anomaly detection). What's missing is the audit engagement + policy paperwork + observation window. ~$30–60K and 6–9 months when there's a customer asking for it.
 - ❌ **Not "better than Lakera / Nightfall."** Never measured head-to-head. They have ML-trained models we don't. We're shaped differently — MCP-native, deterministic, fully open.
 - ❌ **Real ≠ infallible.** Phase 3 made the detectors real and live, but a real RDAP lookup, a real OSV.dev query, a real Open Corporates officer graph, and real local-forensics are each still *one signal among many* — they raise confidence, they don't grant certainty. A tender that passes every check can still be crooked; a clean deepfake scan is never an authenticity verdict.
-- ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, `openai-classifier`, and `mcp-server` (all newly added — `mcp-server`'s 6 tests guard the `evaluateAndMaybeExecute` execution-opt-out so the read-only tools never trigger a real connector). Still **no dedicated unit tests** for the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
-- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 ~1 ms to ~19 ms depending on host load (well under the 50 ms SLO; faster when idle). The taint tracker + capability tokens are genuinely novel for MCP. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured.
+- ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, `openai-classifier`, and `mcp-server`. v0.5 adds real tests for the floodgate gate (20), the security-level module (16), the signed-audit helper (6), the local-AI booster contract (14), the floodgate MCP tools (6), and a real Fastify HTTP integration of the `/api/floodgate` control plane (12) — no mocks, the real route lifecycle via `app.inject()`. Still **no dedicated unit tests** for the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
+- ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 ~16 ms on a loaded host (well under the 50 ms SLO; faster when idle). The taint tracker + capability tokens are genuinely novel for MCP. The Floodgate closes every dangerous path in one move and survives restarts. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured. The local-AI booster is an off-by-default seam — no model is downloaded, no runtime dependency is added, and it can only escalate.
 
 Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll be honest about what's ready and what isn't.
 
@@ -544,6 +619,7 @@ Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll b
 | Behavioral anomaly | ✅ | ❌ | ❌ | ❌ | partial | ❌ | ❌ |
 | Block override + scrutiny (v0.2) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Pause + auto-resume (v0.3) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Floodgate / one-click lockdown (v0.5) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Universal artifact detectors — real, no mocks (v0.3) | ✅ | ❌ | partial | partial | ❌ | partial | partial |
 | Scoped capability tokens | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Tamper-evident (HMAC + rotation) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -567,7 +643,7 @@ Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll b
 - **Promptfoo** — build-time eval of prompts/guardrails. Pairs with JAK Shield: test JAK Shield's rules with it.
 
 <details>
-<summary><b>🏆 Eight things only JAK Shield does (as of writing)</b></summary>
+<summary><b>🏆 Nine things only JAK Shield does (as of writing)</b></summary>
 
 1. **Cross-call taint tracking** with MinHash + n-gram fingerprinting — untrusted bytes from `browser.fetch` flowing into `gmail.send_email` get noticed.
 2. **19 multi-step attack-chain patterns** with data-flow boost (recon→exfiltrate, credential-harvest→external-send, …).
@@ -577,6 +653,7 @@ Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll b
 6. **Single-use capability tokens bound to (tenant, tool, args-hash)** — intercepted tokens can't be replayed.
 7. **Regulatory hints with citations + explicit "not legal advice" disclaimer on every decision** — honest middle ground.
 8. **Universal artifact risk detectors that are real and live, not mocked** — real PDF/Excel extraction, real OSV.dev CVEs, real Open Corporates officer graphs, real RDAP, real GSTIN checksum, real Stripe HMAC, real social publish. Every detector hits a real source or says honestly "not configured / not assessed."
+9. **Floodgate — a one-click, restart-surviving lockdown that closes every non-read-only execution path** (shell destructive, DB mutation, payment, prod deploy, credential export, mass email, external/connector write, social publish, exfiltration), with signed `floodgate.entered` / `floodgate.exited` / `floodgate.blocked_call` audit and admin-only reopen. Plus an escalate-only local-AI seam that is off by default, downloads no model, adds no runtime dependency, and can never allow a blocked action.
 
 </details>
 
@@ -584,10 +661,10 @@ Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll b
 
 ## 🧰 The MCP toolbox
 
-**37 `shield.*` tools** + **13 protected connectors** (`grep -c "name: 'shield\\." packages/mcp-server/src/shield-tools.ts` to verify).
+**41 `shield.*` tools** + **13 protected connectors** (`grep -c "name: 'shield\\." packages/mcp-server/src/shield-tools.ts` to verify).
 
 <details>
-<summary><b>Shield tools (37)</b></summary>
+<summary><b>Shield tools (41)</b></summary>
 
 | Tool | Purpose |
 |---|---|
@@ -613,6 +690,10 @@ Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll b
 | `shield.set_sector` / `get_sector` *(v0.3)* | Sector preset — govt / healthcare / education / finance + compliance tags |
 | `shield.review_case` *(v0.3)* | Human triage of a signed case (signature verified on intake) |
 | `shield.export_report` *(v0.3)* | Signed evidence report — JSON / text, with linked human reviews |
+| `shield.get_security_level` *(v0.5)* | Current level + floodgate lock status + reason + recent blocked calls + signed audit trail (one call for the whole panel) |
+| `shield.set_security_level` *(v0.5)* | Set normal / strict / paranoid / floodgate (reason required for floodgate enter/exit) |
+| `shield.close_floodgate` *(v0.5)* | EMERGENCY: hard-block every non-read-only path. Persists across restarts |
+| `shield.reopen_floodgate` *(v0.5)* | ADMIN ONLY: lift the lockdown to a lower level, with a mandatory all-clear reason |
 
 </details>
 
@@ -661,6 +742,7 @@ Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and pick a `good first issue` or `he
 - [x] **Q2 2026 — v0.3** — universal risk detectors (tender/scam/code/url/deepfake) + user-controlled pause + auto-resume
 - [x] **Q2 2026 — v0.3 Phase 3** — "no mocks, everything real and live": real PDF/Excel extraction, OSV.dev CVE feed, Open Corporates registry, GSTIN checksum, RDAP, real Stripe webhook HMAC, real social publish, per-tenant bid-collusion engine, sector presets
 - [x] **Q2 2026 — v0.4** — universal accuracy layer: pluggable ML boosters (ProtectAI DeBERTa injection + Presidio PII NER) + per-jurisdiction corporate registries (UK Companies House / US SAM.gov / Brazil CNPJ / India MCA), env-gated off the deterministic `decide()` hot path
+- [x] **Q3 2026 — v0.5 (shipped to `main`, tagged release pending)** — floodgate + security levels (`normal → strict → paranoid → floodgate`): one-click restart-surviving lockdown that closes every non-read-only execution path, signed audit events, admin-only reopen, dashboard control center. Optional escalate-only local-AI seam (off by default, no model download, no runtime dependency)
 - [ ] **Q3 2026** — OAuth / SSO · public head-to-head benchmark · SOC 2 Type I (contingent on first regulated customer — [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md))
 - [ ] **Q3 2026 — Phase 5** — self-trained/fine-tuned injection classifier (distinct from the shipped pre-trained ProtectAI DeBERTa booster) · embedding-based taint similarity · hosted deepfake model
 - [ ] **Q4 2026 — Phase 6** — hosted SaaS GA · enterprise pilots · compliance certifications

@@ -29,6 +29,8 @@ import { tagCompliance } from './compliance.js';
 import { buildOverrideOffer, attachOverrideOffer } from './block-override.js';
 import { getScrutiny, tickScrutiny } from './heightened-scrutiny.js';
 import { activePauseFor, tickPauseObserved, shouldYieldToPause } from './shield-pause.js';
+import { applySecurityLevelGate } from './security-gate.js';
+import { recordFloodgateBlock } from '@jak-shield/risk-detectors';
 
 export interface DecideOptions {
   rules?: PolicyRule[];
@@ -86,6 +88,19 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
   // post-override/post-pause scrutiny window and dropping the UI banner.
   const applyTracking = (decision: PolicyDecision): PolicyDecision => {
     let d = decision;
+    // Security-level / floodgate gate — applied FIRST, before pause/override,
+    // so a lockdown block stands (pause can't lift it, override can't dismiss
+    // it — floodgate-blocked-call / security-level-* are in the never-pausable
+    // + never-overridable sets, and the block is CRITICAL). `normal` is a
+    // byte-identical no-op so bench + existing tests are unperturbed.
+    const gateResult = applySecurityLevelGate(d, req);
+    d = gateResult.decision;
+    if (gateResult.floodgateBlocked && gateResult.blockInfo && !options.noTracking) {
+      // Fire-and-forget: recordFloodgateBlock stamps the counter + signed
+      // FLOODGATE_BLOCKED_CALL audit event. Sync; the audit emit itself is
+      // an in-memory ring-buffer push (no I/O on the hot path).
+      recordFloodgateBlock(gateResult.blockInfo);
+    }
     // Shield pause: if a pause is active AND this is a BLOCK AND the rule
     // is not on the never-pausable hard list AND not explicitly excluded
     // from this pause, flip the decision to ALLOW with a `pausedState`

@@ -14,7 +14,7 @@
  * single-tenant / CLI / MCP-stdio path.
  */
 import { PrismaClient } from '@prisma/client';
-import type { SettingsStore, RiskCaseReview, Watchlists, PolicyMode, Sector } from '@jak-shield/risk-detectors';
+import type { SettingsStore, RiskCaseReview, Watchlists, PolicyMode, Sector, SecurityLevel } from '@jak-shield/risk-detectors';
 import { getPrisma } from './client.js';
 import { createLogger } from '@jak-shield/shared';
 
@@ -102,6 +102,20 @@ export class PrismaSettingsStore implements SettingsStore {
     });
   }
 
+  async loadSecurityLevel(tid?: string): Promise<SecurityLevel> {
+    const row = await this.prisma.securityLevelSetting.findUnique({ where: { tenantId: tenantId(tid) } });
+    return (row?.level as SecurityLevel) ?? 'normal';
+  }
+
+  async saveSecurityLevel(level: SecurityLevel, tid?: string): Promise<void> {
+    const resolved = await this.ensureTenant(tid);
+    await this.prisma.securityLevelSetting.upsert({
+      where: { tenantId: resolved },
+      create: { tenantId: resolved, level },
+      update: { level },
+    });
+  }
+
   async loadReviews(tid?: string): Promise<RiskCaseReview[]> {
     const rows = await this.prisma.riskCaseReview.findMany({
       where: { tenantId: tenantId(tid) },
@@ -146,6 +160,7 @@ export class PrismaSettingsStore implements SettingsStore {
       this.prisma.riskCaseReview.deleteMany({ where: { tenantId: resolved } }),
       this.prisma.policyModeSetting.deleteMany({ where: { tenantId: resolved } }),
       this.prisma.sectorSetting.deleteMany({ where: { tenantId: resolved } }),
+      this.prisma.securityLevelSetting.deleteMany({ where: { tenantId: resolved } }),
     ]);
     log.info('Reset settings for tenant', { tenantId: resolved });
   }

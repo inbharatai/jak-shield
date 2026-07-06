@@ -307,7 +307,7 @@ export function resumeShield(input: ResumeInput): ResumeResult | ResumeError {
  * the broader pause-scope level.
  */
 const NEVER_PAUSABLE_RULES = new Set<string>([
-  // copy of NEVER_OVERRIDABLE_RULES
+  // copy of NEVER_OVERRIDABLE_RULES (aspirational sub-IDs — harmless if unmatched)
   'dangerous-shell-fork-bomb',
   'dangerous-shell-disk-wipe',
   'dangerous-shell-recursive-root-delete',
@@ -325,6 +325,19 @@ const NEVER_PAUSABLE_RULES = new Set<string>([
   // role execute a tool class it isn't granted (permission bypass, not a
   // danger-signal suppression).
   'rbac-tool-execute',
+  // Actually-emitted rule IDs (the names rules + decide() stages emit). A
+  // pause is a danger-signal suppression, never a permission bypass — the
+  // critical / irreversible rules must keep firing even while paused.
+  'dangerous-shell',
+  'dangerous-sql',
+  'payment',
+  'production-deploy',
+  'attack-chain',
+  'taint-flow',
+  // Security-level / floodgate gates — a lockdown block is never pausable.
+  'floodgate-blocked-call',
+  'security-level-blocked',
+  'security-level-approval',
 ]);
 
 /**

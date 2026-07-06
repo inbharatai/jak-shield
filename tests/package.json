@@ -13,6 +13,7 @@
     "@jak-shield/dlp": "workspace:*",
     "@jak-shield/prompt-shield": "workspace:*",
     "@jak-shield/policy-engine": "workspace:*",
+    "@jak-shield/risk-detectors": "workspace:*",
     "@jak-shield/audit-log": "workspace:*",
     "@jak-shield/approval-gateway": "workspace:*",
     "@jak-shield/mcp-server": "workspace:*",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "vitest": "^3.2.6",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "fastify": "^5.2.1"
   }
 }

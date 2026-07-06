@@ -12,3 +12,5 @@ export * from './heightened-scrutiny.js';
 export * from './block-override.js';
 export * from './accept-override.js';
 export * from './shield-pause.js';
+export * from './security-gate.js';
+export * from './local-ai.js';

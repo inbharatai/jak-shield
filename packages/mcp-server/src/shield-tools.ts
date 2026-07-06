@@ -46,10 +46,19 @@ import {
   buildRiskReport,
   riskReportToJson,
   riskReportToText,
+  setSecurityLevel,
+  getFloodgateStatus,
+  closeFloodgate,
+  reopenFloodgate,
+  getRecentBlockedCalls,
+  getFloodgateAuditTrail,
+  verifyFloodgateAuditTrail,
+  SECURITY_LEVELS,
   type RiskCaseReview,
   type Sector,
 } from '@jak-shield/risk-detectors';
 import type { ArtifactKind, ArtifactRef, PolicyMode, RiskCase, Watchlists } from '@jak-shield/risk-detectors';
+import type { SecurityLevel } from '@jak-shield/risk-detectors';
 import {
   acceptOverride,
   activePauseFor,
@@ -986,6 +995,125 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         schema_version: report.schemaVersion,
         report: body,
       };
+    },
+  },
+
+  // ─── Security levels + Floodgate (v0.5: lockdown control plane) ────────
+
+  {
+    name: 'shield.get_security_level',
+    description:
+      'Return the current security level (normal / strict / paranoid / floodgate), the floodgate lock status, the reason + actor for the current level, the recent blocked calls (ring buffer, last 100), and the signed audit trail with signature validity. One call to render the whole control panel.',
+    inputSchema: z.object({ context: ContextSchema }),
+    async handler(input) {
+      const i = input as { context?: Record<string, string> };
+      void makeContext(ctxFrom(i.context));
+      const status = getFloodgateStatus();
+      const audit = getFloodgateAuditTrail();
+      const verify = verifyFloodgateAuditTrail();
+      return {
+        level: status.level,
+        locked: status.locked,
+        entered_at: status.enteredAt,
+        floodgate_closed_at: status.floodgateClosedAt,
+        reason: status.reason,
+        changed_by: status.changedBy,
+        blocked_call_count: status.blockedCallCount,
+        recent_blocked_calls: getRecentBlockedCalls(),
+        audit_trail: audit,
+        audit_signature_valid: verify.invalid === 0,
+        audit_invalid_signatures: verify.invalid,
+        available_levels: SECURITY_LEVELS,
+      };
+    },
+  },
+  {
+    name: 'shield.set_security_level',
+    description:
+      'Set the active security level. Levels harden the DECISION layer (the deterministic decide() pipeline), independent of policy mode (which tunes the SCAN layer). normal = no hardening; strict = HIGH/CRITICAL ALLOWs escalate to REQUIRES_APPROVAL; paranoid = DESTRUCTIVE hard-blocked, WRITE/EXTERNAL ALLOWs escalate to REQUIRES_APPROVAL; floodgate = every non-read-only path is hard-blocked (shell destructive, DB mutation, payment, prod deploy, credential export, mass email, external write, connector write, social publish, exfiltration). A reason of >=8 chars is REQUIRED to enter floodgate or to leave it. Critical rules are never disableable, pausable, or overridable. Audit-logged with a signed security_level.changed event (and floodgate.entered / floodgate.exited on boundary crossings).',
+    inputSchema: z.object({
+      level: z.enum(['normal', 'strict', 'paranoid', 'floodgate']),
+      reason: z.string().min(8).describe('Why the level is being changed. Required (>=8 chars) for floodgate enter/exit. Logged verbatim.'),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { level: SecurityLevel; reason: string; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const result = setSecurityLevel(i.level, i.reason, ctx.userId, ctx.tenantId);
+      if (!result) {
+        return { ok: false, code: 'REASON_REQUIRED', reason: 'A reason of at least 8 characters is required to enter or exit floodgate mode.' };
+      }
+      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      try {
+        await getAuditLogger().log({
+          tenantId: ctx.tenantId,
+          userId: ctx.userId,
+          action: AuditAction.SECURITY_LEVEL_CHANGED,
+          severity: i.level === 'floodgate' ? AuditSeverity.CRITICAL : AuditSeverity.WARN,
+          resource: `security-level:${i.level}`,
+          details: { from: result.from, to: result.to, reason: i.reason },
+        });
+      } catch { /* audit failures shouldn't block the response */ }
+      return { ok: true, from: result.from, to: result.to, status: result.status };
+    },
+  },
+  {
+    name: 'shield.close_floodgate',
+    description:
+      'EMERGENCY: close the floodgate. Immediately hard-blocks every non-read-only execution path (shell destructive commands, database mutation, payment, production deploy, credential export, mass email, external write, connector write, social publish, exfiltration-like flows). Reads still pass. The lockdown PERSISTS across restarts (durable settings store) so a process bounce does not lift it. Critical rules remain non-disableable. Requires a reason (>=8 chars). Audit-logged with signed floodgate.entered.',
+    inputSchema: z.object({
+      reason: z.string().min(8).describe('Why the floodgate is being closed — the incident / signal. >=8 chars. Logged verbatim and shown on the dashboard.'),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { reason: string; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const result = closeFloodgate(i.reason, ctx.userId, ctx.tenantId);
+      if (!result) {
+        return { ok: false, code: 'REASON_REQUIRED', reason: 'A reason of at least 8 characters is required to close the floodgate.' };
+      }
+      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      try {
+        await getAuditLogger().log({
+          tenantId: ctx.tenantId,
+          userId: ctx.userId,
+          action: AuditAction.FLOODGATE_ENTERED,
+          severity: AuditSeverity.CRITICAL,
+          resource: 'floodgate',
+          details: { from: result.from, reason: i.reason },
+        });
+      } catch { /* audit failures shouldn't block the response */ }
+      return { ok: true, from: result.from, status: result.status };
+    },
+  },
+  {
+    name: 'shield.reopen_floodgate',
+    description:
+      'ADMIN ONLY: reopen the floodgate and drop to a lower level (default paranoid; set target to normal/strict/paranoid). Requires a reason (>=8 chars) — reopening an emergency lockdown must be justified and is audit-logged with signed floodgate.exited. No-op (returns ok:false) if the floodgate is not currently closed. This is the ONLY way to lift a lockdown besides set_security_level.',
+    inputSchema: z.object({
+      reason: z.string().min(8).describe('Why the floodgate is being reopened — the all-clear. >=8 chars. Logged verbatim.'),
+      target: z.enum(['normal', 'strict', 'paranoid']).default('paranoid').describe('Level to drop to. Default paranoid (stay cautious). Use normal only when fully cleared.'),
+      context: ContextSchema,
+    }),
+    async handler(input) {
+      const i = input as { reason: string; target: SecurityLevel; context?: Record<string, string> };
+      const ctx = makeContext(ctxFrom(i.context));
+      const result = reopenFloodgate(i.reason, ctx.userId, i.target, ctx.tenantId);
+      if (!result) {
+        return { ok: false, code: 'NOT_LOCKED', reason: 'The floodgate is not currently closed — nothing to reopen.' };
+      }
+      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      try {
+        await getAuditLogger().log({
+          tenantId: ctx.tenantId,
+          userId: ctx.userId,
+          action: AuditAction.FLOODGATE_EXITED,
+          severity: AuditSeverity.WARN,
+          resource: 'floodgate',
+          details: { from: result.from, to: result.to, reason: i.reason },
+        });
+      } catch { /* audit failures shouldn't block the response */ }
+      return { ok: true, from: result.from, to: result.to, status: result.status };
     },
   },
 ];

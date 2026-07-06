@@ -27,6 +27,7 @@ model Tenant {
   watchlistEntries     WatchlistEntry[]
   policyModeSetting    PolicyModeSetting?
   sectorSetting        SectorSetting?
+  securityLevelSetting SecurityLevelSetting?
   riskCaseReviews      RiskCaseReview[]
 }
 
@@ -253,6 +254,19 @@ model PolicyModeSetting {
 model SectorSetting {
   tenantId  String   @id
   sector    String   // general | government | healthcare | education | finance
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// Security level per tenant (normal | strict | paranoid | floodgate). Backs
+/// the durable SettingsStore.loadSecurityLevel/saveSecurityLevel. Persisting
+/// the floodgate state is a SAFETY property: if the server restarts while the
+/// floodgate is closed, the lockdown MUST survive the restart rather than
+/// silently lifting. `prisma db push` is the deploy step for hosted deploys.
+model SecurityLevelSetting {
+  tenantId  String   @id
+  level     String   // normal | strict | paranoid | floodgate
   updatedAt DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)

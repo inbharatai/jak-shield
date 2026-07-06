@@ -135,6 +135,41 @@ export interface SectorPreset extends PolicyModeConfig {
 }
 
 /**
+ * Security level — a decision-layer hardening posture, DISTINCT from
+ * `PolicyMode` (which tunes the artifact-scan layer). A security level
+ * tightens how the tool-call `decide()` pipeline treats a request:
+ *   normal    — default behaviour (the existing engine, unchanged)
+ *   strict    — escalate HIGH-risk ALLOWs to REQUIRES_APPROVAL
+ *   paranoid  — hard-block DESTRUCTIVE; escalate WRITE / EXTERNAL_SIDE_EFFECT
+ *               ALLOWs to REQUIRES_APPROVAL
+ *   floodgate — emergency hard lock: every non-READ_ONLY path is BLOCKed,
+ *               no pause, no override, no approval path open
+ *
+ * `floodgate` IS the "closed floodgate" state — the dashboard's emergency
+ * "Close Floodgate" button sets the level to `floodgate`; "Reopen" sets it
+ * back to `paranoid` (or a chosen lower level). The lock status the dashboard
+ * renders is `level === 'floodgate'`.
+ */
+export type SecurityLevel = 'normal' | 'strict' | 'paranoid' | 'floodgate';
+
+/** Snapshot of the floodgate/control state for the dashboard + API. */
+export interface FloodgateStatus {
+  level: SecurityLevel;
+  /** True iff level === 'floodgate' (the hard lock is engaged). */
+  locked: boolean;
+  /** ISO timestamp the current level was entered (null until first set). */
+  enteredAt: string | null;
+  /** ISO timestamp the floodgate was specifically closed (null if not locked). */
+  floodgateClosedAt: string | null;
+  /** Operator/system reason recorded when the level was last set. */
+  reason: string | null;
+  /** Who set the current level (userId, 'system', or 'mcp:<tool>'). */
+  changedBy: string | null;
+  /** Count of tool calls blocked while the floodgate has been closed. */
+  blockedCallCount: number;
+}
+
+/**
  * A resolved domain-registration record from a registry provider (RDAP/WHOIS).
  * All fields optional — providers return what they can; `null` means the lookup
  * itself failed (offline/timeout), which detectors record honestly rather than

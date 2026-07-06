@@ -822,10 +822,16 @@ importers:
       '@jak-shield/prompt-shield':
         specifier: workspace:*
         version: link:../packages/prompt-shield
+      '@jak-shield/risk-detectors':
+        specifier: workspace:*
+        version: link:../packages/risk-detectors
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../packages/shared
     devDependencies:
+      fastify:
+        specifier: ^5.2.1
+        version: 5.8.5
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
