@@ -36,21 +36,21 @@ deterministic, signed, auditable, **< 50 ms p95 per decision**, with a one-click
 
 ## 🧭 What it is
 
-JAK Shield is an open-source, MCP-native security layer that sits between any AI agent and the real world. It does two things through one signed, auditable spine:
+JAK Shield is an open-source, MCP-native security layer that sits between **any AI agent** and **anything it touches** — any tool, any website, any codebase, any browser, any artifact — through one signed, auditable spine. It does two things:
 
 ```
-                         ┌───────────────────── JAK SHIELD ─────────────────────┐
- AI Agent                │  13-stage decide()              scan() (async)       │                Real tools
- Claude · OpenAI · ─────►│  rules · injection · taint  ·  tender · code · URL  │────►►  Gmail · GitHub ·
- Cursor · VS Code · …    │  PII · anomaly · chains    ·  scam · deepfake       │       Postgres · shell ·
-                         │  RBAC → HMAC sign → audit       → signed RiskCase    │       browser · payments ·
-                         │  override · pause · approval                          │       social · webhooks
-                         └──────────────────────────────────────────────────────┘
+                         ┌───────────────────── JAK SHIELD ──────────────────────┐
+ AI Agent                │  13-stage decide()               scan() (async)        │   any tool · any website ·
+ Claude · OpenAI · ─────►│  rules · injection · taint   ·   tender · code · URL   │──►►  any codebase · any browser
+ Cursor · VS Code · …    │  PII · anomaly · chains     ·   scam · deepfake        │       e.g. Gmail · GitHub ·
+                         │  RBAC → sec.gate → HMAC → audit   → signed RiskCase    │       Postgres · shell · browser ·
+                         │  override · pause · approval                           │       Slack · social · webhook + custom
+                         └───────────────────────────────────────────────────────┘
                            ▲ CRITICAL rules never yield: rm -rf / · DROP TABLE · prod-deploy · payments
 ```
 
-- **Tool-call gateway** — every `gmail.send_email`, `postgres.query`, shell command, payment, social post passes through a 13-stage deterministic engine that can `allow` / `redact` / `requires_approval` / `block` / `rewrite`.
-- **Universal risk detector** — scan tenders, emails, source code, URLs, and media for scams, procurement fraud, hardcoded secrets, phishing, and unsafe code. Real engines, real live sources, no mocks.
+- **Tool-call gateway** — every tool call from any MCP client (Claude · OpenAI · Cursor · VS Code · Cline · Windsurf) passes through a 13-stage deterministic engine that can `allow` / `redact` / `requires_approval` / `block` / `rewrite`. Gates the 13 built-in connectors (Gmail, GitHub, Postgres, shell, browser, Slack, SMS, Drive, social, webhook, …) **and any custom tool** via `shield.proxy_tool_call` / HTTP / webhook — website actions, DB writes, shell, payments, social posts, browser navigation, all covered. The `sec.gate` stage is the v0.5 security-gate (`normal` / `strict` / `paranoid` / `floodgate`).
+- **Universal risk detector** — `shield.scan_*` scores **any artifact**: tenders, emails, source code, URLs, and media for scams, procurement fraud, hardcoded secrets, phishing, and unsafe code. Scan **any website** (RDAP reputation + the Manifest-V3 browser extension that badges every tab), **any codebase** (`scan_code` + the `jak-shield-pr-review` CLI over PR diffs against the live OSV.dev CVE feed), **any URL**, **any image**. Real engines, real live sources, no mocks.
 
 > **The human stays in control — but CRITICAL rules never yield.** `rm -rf /`, `DROP TABLE` without `WHERE`, prod-deploy without a ticket, payment without idempotency, capability-token replay, offensive-cyber, prompt-injection input are **never overridable, never pausable, never disableable**. The user changes the request, not the verdict. Enforced in code: `NEVER_OVERRIDABLE_RULES` (`packages/policy-engine/src/block-override.ts`), `NEVER_PAUSABLE_RULES` (`packages/policy-engine/src/shield-pause.ts`) — both keyed to the *real* emitted rule IDs, so a CRITICAL-risk block is non-negotiable by construction, not just by intent. When the worst happens, the **Floodgate** ([below](#-floodgate--security-levels)) closes every non-read-only path in one move.
 
