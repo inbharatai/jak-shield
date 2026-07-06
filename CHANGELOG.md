@@ -4,6 +4,10 @@ All notable changes to JAK Shield are documented here. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+No changes yet.
+
+## [0.5.0] — 2026-07-06
+
 ### Fixed
 - **policy-engine:** risk-detector bridge now attaches compliance tags to BLOCK / REQUIRES_APPROVAL decisions. The tags were computed from `riskFindings` then dropped on the floor; they now flow through `signDecision()` and are HMAC-covered (regression-tested: flipping `compliance` invalidates the signature).
 - **adapters (cross-adapter REDACT PII-leak):** `redactDecision()` set `redactedArgs` at the top level of `PolicyDecision`, but `decisionToJson()` only serializes `provenance` (not the top-level field), and the vercel-ai / gemini / langchain `gate()` wrappers read `decision.provenance?.redactedArgs` in their redact-branch — which was always `undefined`. So on a REDACT decision every adapter fell back to forwarding the RAW args (with PII) to the wrapped tool. Fixed by carrying `redactedArgs` into `DecisionProvenance` in `decide()`'s `finish()` closure + adding the field to the type. All three adapters correct with zero adapter code changes. Regression-tested in the new vercel-ai integration test (fails before the fix: raw SSN forwarded; passes after: scrubbed args forwarded).
@@ -176,7 +180,8 @@ Initial public release.
 - Injection detectors are rule-based; ML augmentation is on the Q2 2026 roadmap.
 - Taint tracking is in-memory single-process; multi-instance persistence is on the roadmap.
 
-[Unreleased]: https://github.com/inbharatai/jak-shield/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/inbharatai/jak-shield/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.5.0
 [0.4.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.4.0
 [0.3.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.3.0
 [0.2.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.2.0

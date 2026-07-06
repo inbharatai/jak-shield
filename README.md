@@ -170,13 +170,14 @@ jak-shield-mcp                            # stdio transport
 
 | Release | Highlight |
 |---|---|
-| **[v0.4.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.4.0)** — latest | universal risk detectors (tender/scam/code/url/deepfake) · ML boosters + per-jurisdiction registries · "no mocks, everything real and live" |
+| **[v0.5.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.5.0)** — latest | Floodgate + security levels (`normal → strict → paranoid → floodgate`) — one-click restart-surviving lockdown, signed audit events, admin-only reopen · optional escalate-only local-AI seam (off by default) · 41 `shield.*` tools |
+| [v0.4.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.4.0) | universal risk detectors (tender/scam/code/url/deepfake) · ML boosters + per-jurisdiction registries · "no mocks, everything real and live" |
 | [v0.3.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.3.0) | block override + heightened scrutiny · user-controlled pause + auto-resume |
 | [v0.2.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.2.0) | block override + heightened scrutiny (initial) |
 | [v0.1.0](https://github.com/inbharatai/jak-shield/releases/tag/v0.1.0) | initial public release |
 
 ```bash
-curl -L -o jak-shield.mcpb https://github.com/inbharatai/jak-shield/releases/download/v0.4.0/jak-shield-0.4.0.mcpb
+curl -L -o jak-shield.mcpb https://github.com/inbharatai/jak-shield/releases/download/v0.5.0/jak-shield-0.5.0.mcpb
 # Double-click the .mcpb to install into Claude Desktop
 ```
 
@@ -742,7 +743,7 @@ Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and pick a `good first issue` or `he
 - [x] **Q2 2026 — v0.3** — universal risk detectors (tender/scam/code/url/deepfake) + user-controlled pause + auto-resume
 - [x] **Q2 2026 — v0.3 Phase 3** — "no mocks, everything real and live": real PDF/Excel extraction, OSV.dev CVE feed, Open Corporates registry, GSTIN checksum, RDAP, real Stripe webhook HMAC, real social publish, per-tenant bid-collusion engine, sector presets
 - [x] **Q2 2026 — v0.4** — universal accuracy layer: pluggable ML boosters (ProtectAI DeBERTa injection + Presidio PII NER) + per-jurisdiction corporate registries (UK Companies House / US SAM.gov / Brazil CNPJ / India MCA), env-gated off the deterministic `decide()` hot path
-- [x] **Q3 2026 — v0.5 (shipped to `main`, tagged release pending)** — floodgate + security levels (`normal → strict → paranoid → floodgate`): one-click restart-surviving lockdown that closes every non-read-only execution path, signed audit events, admin-only reopen, dashboard control center. Optional escalate-only local-AI seam (off by default, no model download, no runtime dependency)
+- [x] **Q3 2026 — v0.5 (shipped + tagged)** — floodgate + security levels (`normal → strict → paranoid → floodgate`): one-click restart-surviving lockdown that closes every non-read-only execution path, signed audit events, admin-only reopen, dashboard control center. Optional escalate-only local-AI seam (off by default, no model download, no runtime dependency)
 - [ ] **Q3 2026** — OAuth / SSO · public head-to-head benchmark · SOC 2 Type I (contingent on first regulated customer — [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md))
 - [ ] **Q3 2026 — Phase 5** — self-trained/fine-tuned injection classifier (distinct from the shipped pre-trained ProtectAI DeBERTa booster) · embedding-based taint similarity · hosted deepfake model
 - [ ] **Q4 2026 — Phase 6** — hosted SaaS GA · enterprise pilots · compliance certifications
