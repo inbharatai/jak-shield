@@ -1,0 +1,134 @@
+name: Package (Windows NSIS)
+
+# Reproducible, symlink-capable packaging for JAK Shield.
+#
+# WHY THIS EXISTS — the local `pnpm package` on a default Windows machine fails
+# for ENVIRONMENT reasons, not code defects:
+#   1. electron-builder's winCodeSign cache archive contains two macOS .dylib
+#      *symlinks*; extracting them needs Windows Developer Mode or an admin shell.
+#   2. The Next.js standalone dashboard build uses @vercel/nft to trace pnpm's
+#      symlinked node_modules, which also needs symlink privilege.
+# GitHub Actions windows-latest runners run as admin and CAN create symlinks,
+# so both succeed here. This workflow is the legitimate, maintainable path to
+# the .installer that a developer machine without Developer Mode cannot produce.
+#
+# No auto-release. This builds the unsigned early-tester installer and uploads
+# it as a workflow artifact for manual download + manual release. No signing
+# secrets are required (electron-builder produces an unsigned installer when
+# WIN_CSC_LINK is unset — SmartScreen will warn, which is honest for a pre-release).
+
+on:
+  workflow_dispatch:
+    inputs:
+      dashboard:
+        description: 'Bundle the web dashboard standalone (needs symlink-capable runner — enabled by default on windows-latest)'
+        required: false
+        default: '1'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pnpm 9.15.4
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.4 --activate
+
+      - name: Restore pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\pnpm\store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @jak-shield/approval-gateway prisma generate
+
+      # Full quality gate BEFORE packaging — a broken build must never produce
+      # an installer. Mirrors CI (ci.yml) so the artifact is gated identically.
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint (zero warnings)
+        run: pnpm lint
+
+      - name: Build all workspaces
+        run: pnpm build
+
+      - name: Security test suite
+        run: pnpm --filter @jak-shield/tests test
+
+      - name: Workspace unit tests
+        run: pnpm -r --filter '!@jak-shield/dashboard' test
+
+      - name: Adversarial benchmark
+        run: pnpm bench
+
+      # The real packaging orchestrator: tsc desktop -> icons -> self-contained
+      # API bundle -> VERIFY the bundle gates a dangerous call -> MCP stdio bundle
+      # -> dashboard standalone (symlink-capable here) -> portable node ->
+      # electron-builder NSIS. Writes release/BUILD-REPORT.md either way.
+      - name: Package (NSIS installer)
+        env:
+          # Symlinks work on windows-latest, so keep the dashboard standalone.
+          JAK_SHIELD_NO_DASHBOARD_STANDALONE: ${{ github.event.inputs.dashboard == '0' && '1' || '0' }}
+        run: pnpm --filter @jak-shield/desktop package
+
+      - name: Generate checksums
+        if: always()
+        shell: pwsh
+        run: |
+          $rel = "apps/desktop/release"
+          if (Test-Path $rel) {
+            Get-ChildItem -Path $rel -Recurse -Include *.exe,*.yml,*.md,*.blockmap,*.yaml |
+              Where-Object { -not $_.PSIsContainer } |
+              ForEach-Object {
+                $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash
+                "$hash  $($_.Name)" | Out-File -FilePath "$rel/SHA256SUMS" -Append -Encoding utf8
+              }
+            if (Test-Path "$rel/SHA256SUMS") { Get-Content "$rel/SHA256SUMS" }
+          }
+
+      - name: Upload installer + build report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jak-shield-windows-installer
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.yml
+            apps/desktop/release/*.yaml
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/SHA256SUMS
+            apps/desktop/release/BUILD-REPORT.md
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload full release dir on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jak-shield-package-logs
+          path: apps/desktop/release/**
+          if-no-files-found: warn
+          retention-days: 14
