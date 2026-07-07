@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>JAK Shield — approval required</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font: 14px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; background: #0d1117; color: #e6edf3; }
+    header { padding: 16px 20px; border-bottom: 1px solid #21262d; display: flex; align-items: center; gap: 10px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #f0883e; box-shadow: 0 0 8px #f0883e; }
+    h1 { font-size: 15px; margin: 0; font-weight: 600; }
+    .empty { padding: 40px 20px; text-align: center; color: #8b949e; }
+    .list { padding: 8px 12px; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+    .card .tool { font-weight: 600; color: #f0883e; }
+    .card .risk { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; margin-left: 6px; }
+    .risk-HIGH { background: #f8514966; color: #ffb3ae; }
+    .risk-CRITICAL { background: #f85149; color: #0d1117; }
+    .risk-MEDIUM { background: #d2992266; color: #e3b341; }
+    .card .reason { margin-top: 6px; color: #c9d1d9; }
+    .card .args { margin-top: 6px; font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 12px; color: #8b949e; background: #0d1117; padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; }
+    .actions { display: flex; gap: 8px; margin-top: 10px; }
+    button { flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid #30363d; background: #21262d; color: #e6edf3; cursor: pointer; font-weight: 600; }
+    button.allow { background: #238636; border-color: #238636; color: #fff; }
+    button.deny { background: #da3633; border-color: #da3633; color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    .note { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 6px 8px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #e6edf3; }
+    .ok { color: #3fb950; padding: 10px 20px; }
+  </style>
+</head>
+<body>
+  <header><span class="dot"></span><h1>JAK Shield — an agent action needs you</h1></header>
+  <div id="root" class="empty">Waiting for pending approvals…</div>
+
+  <script>
+    const root = document.getElementById('root');
+    const api = window.jakShield;
+    let pending = [];
+
+    async function render() {
+      if (!pending.length) {
+        root.className = 'empty';
+        root.textContent = 'No pending approvals. You can close this window.';
+        return;
+      }
+      root.className = 'list';
+      root.innerHTML = '';
+      for (const a of pending) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const head = document.createElement('div');
+        head.innerHTML = `<span class="tool">${escapeHtml(a.toolName)}</span><span class="risk risk-${escapeAttr(a.risk)}">${escapeHtml(a.risk)}</span>`;
+        card.appendChild(head);
+        const reason = document.createElement('div');
+        reason.className = 'reason';
+        reason.textContent = a.reason || '(no reason provided)';
+        card.appendChild(reason);
+        if (a.argsRedacted && Object.keys(a.argsRedacted).length) {
+          const args = document.createElement('pre');
+          args.className = 'args';
+          args.textContent = JSON.stringify(a.argsRedacted, null, 2);
+          card.appendChild(args);
+        }
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        const deny = document.createElement('button');
+        deny.className = 'deny'; deny.textContent = 'Reject';
+        deny.onclick = () => decide(a.id, 'REJECTED', card);
+        const allow = document.createElement('button');
+        allow.className = 'allow'; allow.textContent = 'Approve';
+        allow.onclick = () => decide(a.id, 'APPROVED', card);
+        actions.appendChild(deny); actions.appendChild(allow);
+        card.appendChild(actions);
+        root.appendChild(card);
+      }
+    }
+
+    async function decide(id, status, card) {
+      card.querySelectorAll('button').forEach(b => b.disabled = true);
+      const res = await api.decide(id, status);
+      if (res && res.ok) {
+        pending = pending.filter(p => p.id !== id);
+        render();
+      } else {
+        const err = document.createElement('div');
+        err.className = 'reason'; err.style.color = '#f85149';
+        err.textContent = 'Failed: ' + (res?.error || 'unknown error');
+        card.appendChild(err);
+        card.querySelectorAll('button').forEach(b => b.disabled = false);
+      }
+    }
+
+    function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function escapeAttr(s) { return escapeHtml(s); }
+
+    window.jakShield.onApprovalPending((list) => { pending = list; render(); });
+    (async () => { pending = await api.pendingApprovals(); render(); })();
+  </script>
+</body>
+</html>

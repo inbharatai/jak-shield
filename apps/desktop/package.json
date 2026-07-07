@@ -1,0 +1,24 @@
+{
+  "name": "@jak-shield/desktop",
+  "version": "0.5.0",
+  "private": true,
+  "description": "JAK Shield desktop shell — local antivirus-style app: tray, dashboard, approval popups, onboarding.",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json && node dist/main.js",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "generate-icons": "node scripts/generate-icons.mjs",
+    "prepackage": "node scripts/generate-icons.mjs",
+    "package": "electron-builder --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.7",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.6"
+  }
+}
