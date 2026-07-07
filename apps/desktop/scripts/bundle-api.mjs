@@ -41,7 +41,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: 'node20',
+  target: 'node22',
   outfile: outFile,
   minify: false,
   sourcemap: false,

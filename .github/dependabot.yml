@@ -1,0 +1,38 @@
+# Dependabot configuration for the JAK Shield pnpm/turbo monorepo.
+#
+# Intent: keep the dependency-alert noise down to ONE consolidated security
+# PR per week instead of 25 separate ones, while preventing risky automatic
+# major bumps to the Electron runtime + packaging toolchain — those need a
+# manual gate run plus a package.yml installer-build verification before they
+# can land (a 10-major Electron jump can break contextBridge/CSP behaviour the
+# local gate does not fully exercise). Security patches within an already
+# supported major still flow through.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    versioning-strategy: increase
+    open-pull-requests-limit: 10
+    # Group EVERY security update across the workspace into a single PR so we
+    # review the batch once instead of N times.
+    groups:
+      security:
+        update-types:
+          - "security-update"
+        patterns:
+          - "*"
+    ignore:
+      # Non-security major bumps to the desktop runtime/build stack are reviewed
+      # manually (gate + NSIS installer build via .github/workflows/package.yml).
+      - dependency-name: "electron"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "electron-builder"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"

@@ -4,7 +4,7 @@
  * user's PATH. Best-effort: the package orchestrator skips this on failure and
  * the install falls back to `node` from PATH (documented).
  *
- * Pinned to a Node 20 LTS build matching the bundle target (node20). The URL
+ * Pinned to a Node 22 LTS build matching the bundle target (node22). The URL
  * + sha256 are printed for reproducibility; we verify the download size sanity.
  *
  * Usage: node scripts/fetch-portable-node.mjs
@@ -20,8 +20,9 @@ const staging = join(__dirname, '..', 'staging', 'node');
 mkdirSync(staging, { recursive: true });
 
 const isWin = process.platform === 'win32';
-// Node 20 LTS (Iron). Pin a real released version; update here to bump.
-const VERSION = 'v20.18.1';
+// Node 22 LTS (Jod). Pin a real released version; update here to bump.
+// (Previous bundle was Node 20 LTS Iron, EOL April 2026 — bumped 2026-07-07.)
+const VERSION = 'v22.23.1';
 const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
 const osTag = isWin ? 'win' : process.platform === 'darwin' ? 'darwin' : 'linux';
 const ext = isWin ? 'zip' : 'tar.gz';
@@ -63,7 +64,7 @@ if (isWin) {
   }
 }
 
-// Node archives extract to a top-level dir like node-v20.18.1-win-x64/.
+// Node archives extract to a top-level dir like node-v22.23.1-win-x64/.
 // Flatten so staging/node/node.exe (win) or staging/node/bin/node (posix).
 const { readdirSync } = await import('node:fs');
 for (const entry of readdirSync(staging)) {

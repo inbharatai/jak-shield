@@ -97,15 +97,20 @@ if (dash.status === 0 && existsSync(standaloneRoot)) {
 
 // 6. Portable node (OPTIONAL)
 let nodeFetched = false;
+let nodeVer = 'unknown';
 const nodeStaging = join(desktop, 'staging', 'node');
+const nodeBin = join(nodeStaging, process.platform === 'win32' ? 'node.exe' : 'bin/node');
 const fetchScript = join(__dirname, 'fetch-portable-node.mjs');
 console.log('\n■ portable node (optional)');
 if (existsSync(fetchScript)) {
   // No shell: fetchScript path contains a space ("jak shield"); a shell would split it.
   const fn = spawnSync('node', [fetchScript], { stdio: 'inherit' });
-  if (fn.status === 0 && existsSync(join(nodeStaging, process.platform === 'win32' ? 'node.exe' : 'bin/node'))) {
+  if (fn.status === 0 && existsSync(nodeBin)) {
     nodeFetched = true;
-    console.log('  ✓ portable node fetched');
+    // Report the REAL extracted version (honest), not a hardcoded literal.
+    const nv = spawnSync(nodeBin, ['-v'], { encoding: 'utf8' });
+    if (nv.status === 0 && nv.stdout) nodeVer = nv.stdout.trim();
+    console.log(`  ✓ portable node fetched (${nodeVer})`);
   } else {
     console.warn('  ⚠ portable node fetch failed. The install will require Node on PATH.');
   }
@@ -162,7 +167,7 @@ report.push('- API bundle: self-contained CJS (staging/api/bin/server.cjs), boot
 report.push('  dangerous DROP TABLE call → action:block, rule:rule:dangerous-sql. Audit signatures valid.');
 report.push(`- API /api/diagnostics endpoint: bundled${dashboardBuilt ? '' : ' (dashboard standalone NOT bundled — see below)'}.`);
 report.push('- MCP stdio bundle: rebuilt (packaging/claude-desktop/build/server/stdio.cjs).');
-report.push(`- Portable node: ${nodeFetched ? 'fetched (staging/node/node.exe, v20.18.1)' : 'NOT fetched — install requires Node on PATH.'}`);
+report.push(`- Portable node: ${nodeFetched ? `fetched (staging/node/node.exe, ${nodeVer})` : 'NOT fetched — install requires Node on PATH.'}`);
 report.push(`- Dashboard standalone bundled: ${dashboardBuilt}`);
 report.push('');
 if (eb.status === 0) {
