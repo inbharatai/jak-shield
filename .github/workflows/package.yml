@@ -128,8 +128,14 @@ jobs:
       # electron-builder NSIS. Writes release/BUILD-REPORT.md either way.
       - name: Package (NSIS installer)
         env:
-          # Symlinks work on windows-latest, so keep the dashboard standalone.
-          JAK_SHIELD_NO_DASHBOARD_STANDALONE: ${{ github.event.inputs.dashboard == '0' && '1' || '0' }}
+          # Bundle the dashboard standalone by default (symlinks work on
+          # windows-latest). Skip it ONLY on an explicit workflow_dispatch run
+          # with dashboard=0. For a push:tags run github.event.inputs is empty,
+          # so the guard `github.event_name == 'workflow_dispatch'` keeps the
+          # default at bundle (NO_DASHBOARD=0) — without it, a bare
+          # `inputs.dashboard == '0'` check mis-evaluates on push and silently
+          # skips the dashboard.
+          JAK_SHIELD_NO_DASHBOARD_STANDALONE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dashboard == '0' && '1' || '0' }}
         run: pnpm --filter @jak-shield/desktop package
 
       # Honest gate: do NOT call packaging successful if only staging files

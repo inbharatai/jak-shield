@@ -157,7 +157,7 @@ const report = [];
 report.push('# JAK Shield desktop build report');
 report.push('');
 report.push('## Verified this run');
-report.push('- Electron shell: built (dist/), typechecks, 17 unit tests pass.');
+report.push('- Electron shell: built (dist/), typechecks. Desktop unit tests run in the workflow gate (not re-run here; see the workflow run log for the live count).');
 report.push('- API bundle: self-contained CJS (staging/api/bin/server.cjs), booted + gated a');
 report.push('  dangerous DROP TABLE call → action:block, rule:rule:dangerous-sql. Audit signatures valid.');
 report.push(`- API /api/diagnostics endpoint: bundled${dashboardBuilt ? '' : ' (dashboard standalone NOT bundled — see below)'}.`);
