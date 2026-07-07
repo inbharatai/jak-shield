@@ -25,6 +25,7 @@ import { billingRoutes } from './routes/billing.js';
 import { riskRoutes } from './routes/risk.js';
 import { floodgateRoutes } from './routes/floodgate.js';
 import { localRoutes } from './routes/local.js';
+import { diagnosticsRoutes } from './routes/diagnostics.js';
 import { metricsRoute } from './routes/metrics.js';
 import { rateLimitMiddleware } from './middleware/rate-limit.js';
 
@@ -94,6 +95,7 @@ async function main(): Promise<void> {
   app.register(riskRoutes, { prefix: '/api/risk' });
   app.register(floodgateRoutes, { prefix: '/api/floodgate' });
   app.register(localRoutes, { prefix: '/api/local' });
+  app.register(diagnosticsRoutes, { prefix: '/api' });
   app.register(sseRoutes, { prefix: '/api/stream' });
 
   // Graceful shutdown.
