@@ -7,8 +7,11 @@
  *  - Approval popup: a small always-on-top window for one pending approval.
  *  - Onboarding window: a first-run file:// page (does not depend on the API).
  *
- * All windows use contextIsolation + no nodeIntegration; the preload is the
- * only bridge to the main process.
+ * All windows use contextIsolation + no nodeIntegration + sandbox; the
+ * preload (contextBridge + ipcRenderer only) is the sole bridge to the main
+ * process. sandbox:true further restricts the renderer to a limited API
+ * surface even if a page is compromised — safe here because the preload
+ * touches no Node globals.
  */
 import { BrowserWindow, shell } from 'electron';
 import { join } from 'node:path';
@@ -39,7 +42,7 @@ export function createMainWindow(): BrowserWindow {
       preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -75,7 +78,7 @@ export function createApprovalPopup(): BrowserWindow {
       preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
   const file = join(staticDir(), 'approval.html');
@@ -97,7 +100,7 @@ export function createOnboardingWindow(): BrowserWindow {
       preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
   const file = join(staticDir(), 'onboarding.html');
@@ -119,7 +122,7 @@ export function createDiagnosticsWindow(): BrowserWindow {
       preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
   const file = join(staticDir(), 'diagnostics.html');

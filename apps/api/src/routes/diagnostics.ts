@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { arch, platform, release } from 'node:os';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { getFloodgateStatus, getRecentBlockedCalls } from '@jak-shield/risk-detectors';
+import { getFloodgateStatus, getRecentBlockedCalls, SECURITY_LEVELS } from '@jak-shield/risk-detectors';
 import { readStatus, stdioEntryExists, defaultStdioPath } from '../lib/claude-desktop-config.js';
 
 /**
@@ -62,6 +62,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (app) => {
         locked: fg.locked,
         blocked_call_count: fg.blockedCallCount,
         recent_blocked_calls: getRecentBlockedCalls(),
+        available_levels: SECURITY_LEVELS,
       },
       claudeDesktop: {
         installed: cd.installed,

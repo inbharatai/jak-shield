@@ -41,7 +41,10 @@ export function registerIpc(services: ServiceManager): void {
   });
 
   ipcMain.handle('shield:floodgate-status', async () => {
-    try { return await localApi.floodgateStatus(); } catch { return { level: 'normal', locked: false }; }
+    // Never fabricate a "normal/unlocked" state when the engine is unreachable —
+    // that would be a fail-open lie. Report unreachable honestly so any renderer
+    // consuming this can show "protection status unavailable".
+    try { return await localApi.floodgateStatus(); } catch { return { level: 'unavailable', locked: false, unreachable: true }; }
   });
 
   ipcMain.handle('shield:set-level', async (_e, level: string, reason?: string) => {

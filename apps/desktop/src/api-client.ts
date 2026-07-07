@@ -29,7 +29,8 @@ export interface ApprovalRecord {
   rule?: string;
   risk: string;
   status: string;
-  createdAt: string;
+  /** Wire field is `requestedAt` (canonical ApprovalRecord in @jak-shield/shared). */
+  requestedAt: string;
 }
 
 export interface ClaudeDesktopStatus {
@@ -88,7 +89,7 @@ export const localApi = {
         cookieSecretConfigured: boolean;
         authMode: string;
       };
-      floodgate: { level: string; locked: boolean; blocked_call_count: number };
+      floodgate: { level: string; locked: boolean; blocked_call_count: number; recent_blocked_calls: unknown[]; available_levels: string[] };
       claudeDesktop: {
         installed: boolean; connected: boolean; preJakShieldBackup: boolean;
         mcpServerCount: number; configPath: string | null; mcpEntryReady: boolean; stdioPath: string;

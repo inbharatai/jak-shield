@@ -16,7 +16,7 @@ export interface Diagnostics {
   os: { platform: string; arch: string; release: string };
   paths: { userData: string; dataDir: string; mcpStdio: string; apiServer: string };
   services: ServiceStatus;
-  api: { reachable: boolean; level?: string; blockedCallCount?: number; apiVersion?: string; db?: string; authMode?: string; uptimeMs?: number };
+  api: { reachable: boolean; level?: string; locked?: boolean; blockedCallCount?: number; recentBlockedCalls?: unknown[]; availableLevels?: string[]; apiVersion?: string; db?: string; authMode?: string; uptimeMs?: number };
   engine: { decisionHmacConfigured?: boolean; jwtSecretConfigured?: boolean; cookieSecretConfigured?: boolean; classifierConfigured?: boolean };
   claudeDesktop: { installed: boolean; connected: boolean; mcpEntryReady: boolean };
   logs: { name: string; bytes: number }[];
@@ -37,7 +37,10 @@ function tail(path: string, max = 4000): string {
 export async function gatherDiagnostics(services: ServiceStatus): Promise<Diagnostics> {
   let apiReachable = false;
   let level: string | undefined;
+  let locked: boolean | undefined;
   let blockedCallCount: number | undefined;
+  let recentBlockedCalls: unknown[] | undefined;
+  let availableLevels: string[] | undefined;
   let apiVersion: string | undefined;
   let db: string | undefined;
   let authMode: string | undefined;
@@ -53,7 +56,10 @@ export async function gatherDiagnostics(services: ServiceStatus): Promise<Diagno
     const diag = await localApi.apiDiagnostics();
     apiReachable = true;
     level = diag.floodgate.level;
+    locked = diag.floodgate.locked;
     blockedCallCount = diag.floodgate.blocked_call_count;
+    recentBlockedCalls = diag.floodgate.recent_blocked_calls;
+    availableLevels = diag.floodgate.available_levels;
     apiVersion = diag.app.version;
     db = diag.engine.db;
     authMode = diag.engine.authMode;
@@ -90,7 +96,7 @@ export async function gatherDiagnostics(services: ServiceStatus): Promise<Diagno
     os: { platform: platform(), arch: arch(), release: release() },
     paths: { userData: app.getPath('userData'), dataDir: dataDir(), mcpStdio: mcpStdioPath(), apiServer: apiServerPath() },
     services,
-    api: { reachable: apiReachable, level, blockedCallCount, apiVersion, db, authMode, uptimeMs },
+    api: { reachable: apiReachable, level, locked, blockedCallCount, recentBlockedCalls, availableLevels, apiVersion, db, authMode, uptimeMs },
     engine: { decisionHmacConfigured, jwtSecretConfigured, cookieSecretConfigured, classifierConfigured },
     claudeDesktop,
     logs,
