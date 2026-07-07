@@ -15,7 +15,7 @@ import { app, BrowserWindow, Menu } from 'electron';
 import { ServiceManager } from './service-manager.js';
 import { TrayController } from './tray.js';
 import { ApprovalWatcher } from './approvals.js';
-import { createMainWindow, createApprovalPopup, createOnboardingWindow } from './windows.js';
+import { createMainWindow, createApprovalPopup, createOnboardingWindow, createDiagnosticsWindow } from './windows.js';
 import { registerIpc } from './ipc.js';
 import { getOnboardingState } from './onboarding.js';
 import { gatherDiagnostics } from './diagnostics.js';
@@ -62,6 +62,7 @@ async function main(): Promise<void> {
     services,
     () => showMainWindow(),
     () => quit(),
+    () => createDiagnosticsWindow(),
   );
   await tray.init();
 

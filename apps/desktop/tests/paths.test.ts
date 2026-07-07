@@ -22,7 +22,7 @@ describe('path resolution', () => {
     const resources = join(fe._userData, 'resources');
     process.resourcesPath = resources;
     const { apiServerPath } = await import('../src/paths.js');
-    expect(apiServerPath()).toBe(join(resources, 'api', 'dist', 'server.js'));
+    expect(apiServerPath()).toBe(join(resources, 'api', 'bin', 'server.cjs'));
     fe.app.isPackaged = false;
   });
 

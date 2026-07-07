@@ -64,6 +64,11 @@ export class ServiceManager extends EventEmitter {
     const stdio = mcpStdioPath();
 
     // Common env for the API. All local; no cloud, no Postgres required.
+    // The bundled API has NODE_ENV=production baked in, so it enforces real
+    // signing secrets at boot (no dev-default signing). One high-entropy
+    // local secret — generated per-install, persisted mode 0600 — backs all
+    // three signing concerns (decision HMAC, JWT, cookie). That is sufficient
+    // and honest for a single-user local install.
     const apiEnv: Record<string, string> = {
       ...process.env,
       SHIELD_API_PORT: String(API_PORT),
@@ -71,6 +76,8 @@ export class ServiceManager extends EventEmitter {
       SHIELD_AUTH_OPTIONAL: '1',
       JAK_SHIELD_DATA_DIR: dir,
       JAK_SHIELD_DECISION_HMAC: secret,
+      JAK_SHIELD_JWT_SECRET: secret,
+      JAK_SHIELD_COOKIE_SECRET: secret,
       JAK_SHIELD_STDIO_PATH: stdio,
       JAK_SHIELD_SETTINGS_PATH: join(dir, 'settings.json'),
       SHIELD_DEFAULT_TENANT_ID: 'local',

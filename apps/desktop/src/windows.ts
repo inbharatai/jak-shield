@@ -105,4 +105,26 @@ export function createOnboardingWindow(): BrowserWindow {
   return win;
 }
 
+/** Native diagnostics window — a static file:// page (works without the dashboard). */
+export function createDiagnosticsWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 720,
+    height: 720,
+    minWidth: 560,
+    minHeight: 480,
+    show: true,
+    backgroundColor: '#0d1117',
+    title: 'JAK Shield — diagnostics',
+    webPreferences: {
+      preload: preloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  const file = join(staticDir(), 'diagnostics.html');
+  if (existsSync(file)) void win.loadFile(file);
+  return win;
+}
+
 export { DASH_PORT };

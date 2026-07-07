@@ -67,9 +67,35 @@ export const localApi = {
       { method: 'DELETE' },
     ),
   floodgateStatus: () =>
-    call<{ level: string; locked: boolean; reason?: string; recentBlocked?: number }>(
-      '/api/floodgate/status',
-    ),
+    call<{
+      level: string;
+      locked: boolean;
+      reason?: string;
+      blocked_call_count: number;
+      recent_blocked_calls: unknown[];
+      available_levels?: string[];
+    }>('/api/floodgate/status'),
+  apiDiagnostics: () =>
+    call<{
+      app: { name: string; version: string; node: string; electron: string | null };
+      uptime_ms: number;
+      os: { platform: string; arch: string; release: string };
+      engine: {
+        classifierConfigured: boolean;
+        db: string;
+        decisionHmacConfigured: boolean;
+        jwtSecretConfigured: boolean;
+        cookieSecretConfigured: boolean;
+        authMode: string;
+      };
+      floodgate: { level: string; locked: boolean; blocked_call_count: number };
+      claudeDesktop: {
+        installed: boolean; connected: boolean; preJakShieldBackup: boolean;
+        mcpServerCount: number; configPath: string | null; mcpEntryReady: boolean; stdioPath: string;
+      };
+      paths: { dataDir: string; settingsPath: string; stdioPath: string };
+      logs: { name: string; bytes: number }[];
+    }>('/api/diagnostics'),
   setLevel: (level: string, reason?: string) =>
     call<{ ok: boolean }>('/api/floodgate/level', { method: 'POST', body: JSON.stringify({ level, reason }) }),
   audit: (limit = 50) => call<unknown[]>(`/api/audit?limit=${limit}`),

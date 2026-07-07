@@ -16,7 +16,8 @@ export interface Diagnostics {
   os: { platform: string; arch: string; release: string };
   paths: { userData: string; dataDir: string; mcpStdio: string; apiServer: string };
   services: ServiceStatus;
-  api: { reachable: boolean; level?: string; recentBlocked?: number };
+  api: { reachable: boolean; level?: string; blockedCallCount?: number; apiVersion?: string; db?: string; authMode?: string; uptimeMs?: number };
+  engine: { decisionHmacConfigured?: boolean; jwtSecretConfigured?: boolean; cookieSecretConfigured?: boolean; classifierConfigured?: boolean };
   claudeDesktop: { installed: boolean; connected: boolean; mcpEntryReady: boolean };
   logs: { name: string; bytes: number }[];
   logTail: string;
@@ -36,20 +37,38 @@ function tail(path: string, max = 4000): string {
 export async function gatherDiagnostics(services: ServiceStatus): Promise<Diagnostics> {
   let apiReachable = false;
   let level: string | undefined;
-  let recentBlocked: number | undefined;
+  let blockedCallCount: number | undefined;
+  let apiVersion: string | undefined;
+  let db: string | undefined;
+  let authMode: string | undefined;
+  let uptimeMs: number | undefined;
+  let decisionHmacConfigured: boolean | undefined;
+  let jwtSecretConfigured: boolean | undefined;
+  let cookieSecretConfigured: boolean | undefined;
+  let classifierConfigured: boolean | undefined;
   let claudeDesktop: Diagnostics['claudeDesktop'] = { installed: false, connected: false, mcpEntryReady: false };
   try {
-    const [fg, conn] = await Promise.all([localApi.floodgateStatus(), localApi.connections()]);
+    // The /api/diagnostics endpoint authoritatively reports engine state +
+    // claude-desktop detection; we use it as the single source of truth.
+    const diag = await localApi.apiDiagnostics();
     apiReachable = true;
-    level = fg.level;
-    recentBlocked = fg.recentBlocked;
+    level = diag.floodgate.level;
+    blockedCallCount = diag.floodgate.blocked_call_count;
+    apiVersion = diag.app.version;
+    db = diag.engine.db;
+    authMode = diag.engine.authMode;
+    uptimeMs = diag.uptime_ms;
+    decisionHmacConfigured = diag.engine.decisionHmacConfigured;
+    jwtSecretConfigured = diag.engine.jwtSecretConfigured;
+    cookieSecretConfigured = diag.engine.cookieSecretConfigured;
+    classifierConfigured = diag.engine.classifierConfigured;
     claudeDesktop = {
-      installed: conn.claudeDesktop.installed,
-      connected: conn.claudeDesktop.connected,
-      mcpEntryReady: conn.mcpEntryReady,
+      installed: diag.claudeDesktop.installed,
+      connected: diag.claudeDesktop.connected,
+      mcpEntryReady: diag.claudeDesktop.mcpEntryReady,
     };
   } catch {
-    // API not reachable — reported honestly below.
+    // API not reachable — reported honestly below (all engine fields stay undefined).
   }
 
   const logDir = join(dataDir(), 'logs');
@@ -71,7 +90,8 @@ export async function gatherDiagnostics(services: ServiceStatus): Promise<Diagno
     os: { platform: platform(), arch: arch(), release: release() },
     paths: { userData: app.getPath('userData'), dataDir: dataDir(), mcpStdio: mcpStdioPath(), apiServer: apiServerPath() },
     services,
-    api: { reachable: apiReachable, level, recentBlocked },
+    api: { reachable: apiReachable, level, blockedCallCount, apiVersion, db, authMode, uptimeMs },
+    engine: { decisionHmacConfigured, jwtSecretConfigured, cookieSecretConfigured, classifierConfigured },
     claudeDesktop,
     logs,
     logTail,

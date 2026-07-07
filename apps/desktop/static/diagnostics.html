@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self'" />
+<title>JAK Shield — diagnostics</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0d1117; color: #c9d1d9; font: 13px/1.5 -apple-system, Segoe UI, system-ui, sans-serif; padding: 18px 22px; }
+  h1 { font-size: 16px; margin: 0 0 4px; color: #e6edf3; }
+  .sub { color: #8b949e; margin-bottom: 16px; font-size: 12px; }
+  .actions { margin-bottom: 14px; display: flex; gap: 8px; }
+  button { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+  button:hover { background: #30363d; }
+  .ok { color: #3fb950; } .warn { color: #d29922; } .bad { color: #f85149; }
+  section { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+  section h2 { font-size: 13px; margin: 0 0 8px; color: #e6edf3; text-transform: uppercase; letter-spacing: .04em; }
+  dl { margin: 0; display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; }
+  dt { color: #8b949e; } dd { margin: 0; word-break: break-all; }
+  pre { background: #010409; border: 1px solid #21262b; border-radius: 6px; padding: 10px; overflow: auto; font-size: 11px; max-height: 220px; white-space: pre-wrap; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; border: 1px solid #30363d; }
+  .loading { color: #8b949e; }
+</style>
+</head>
+<body>
+  <h1>JAK Shield diagnostics</h1>
+  <div class="sub" id="sub">Real, locally-computed state. Nothing here leaves your machine.</div>
+
+  <div class="actions">
+    <button id="refresh">Refresh</button>
+    <button id="copy">Copy report</button>
+  </div>
+  <div id="body" class="loading">Gathering…</div>
+  <pre id="raw" style="display:none"></pre>
+
+<script>
+const api = window.jakShield;
+let last = null;
+
+function statusBadge(ok, yes='yes', no='no') {
+  return `<span class="pill ${ok ? 'ok' : 'bad'}">${ok ? yes : no}</span>`;
+}
+function row(label, value) {
+  return `<dt>${label}</dt><dd>${value === undefined || value === null || value === '' ? '<span class="warn">—</span>' : value}</dd>`;
+}
+
+async function render() {
+  const body = document.getElementById('body');
+  body.className = 'loading';
+  body.textContent = 'Gathering…';
+  try {
+    const d = await api.diagnostics();
+    last = d;
+    const apiOk = d.api.reachable;
+    const cd = d.claudeDesktop;
+    const eng = d.engine || {};
+    const svc = d.services || {};
+    body.className = '';
+    body.innerHTML = `
+      <section>
+        <h2>App</h2>
+        <dl>
+          ${row('Version', d.app.version)}
+          ${row('Packaged', statusBadge(d.app.packaged))}
+          ${row('Electron', d.app.electron)}
+          ${row('Node', d.app.node)}
+        </dl>
+      </section>
+      <section>
+        <h2>OS</h2>
+        <dl>${row('Platform', d.os.platform)}${row('Arch', d.os.arch)}${row('Release', d.os.release)}</dl>
+      </section>
+      <section>
+        <h2>Services</h2>
+        <dl>
+          ${row('API', statusBadge(svc.api === 'running', 'running', svc.api))}
+          ${row('Dashboard', statusBadge(svc.dashboard === 'running', 'running', svc.dashboard))}
+          ${row('API port', svc.apiPort)}
+          ${row('Dashboard port', svc.dashboardPort)}
+        </dl>
+      </section>
+      <section>
+        <h2>Local API</h2>
+        <dl>
+          ${row('Reachable', statusBadge(apiOk))}
+          ${row('API version', d.api.apiVersion)}
+          ${row('Security level', d.api.level)}
+          ${row('Blocked calls', d.api.blockedCallCount)}
+          ${row('DB mode', d.api.db)}
+          ${row('Auth mode', d.api.authMode)}
+          ${row('Uptime', d.api.uptimeMs ? Math.round(d.api.uptimeMs/1000) + 's' : '—')}
+        </dl>
+      </section>
+      <section>
+        <h2>Engine integrity</h2>
+        <dl>
+          ${row('Decision HMAC', statusBadge(eng.decisionHmacConfigured))}
+          ${row('JWT secret', statusBadge(eng.jwtSecretConfigured))}
+          ${row('Cookie secret', statusBadge(eng.cookieSecretConfigured))}
+          ${row('ML classifier', statusBadge(eng.classifierConfigured, 'configured', 'off (rules-only)'))}
+        </dl>
+      </section>
+      <section>
+        <h2>Claude Desktop</h2>
+        <dl>
+          ${row('Installed', statusBadge(cd.installed))}
+          ${row('JAK Shield connected', statusBadge(cd.connected))}
+          ${row('MCP entry ready', statusBadge(cd.mcpEntryReady))}
+        </dl>
+      </section>
+      <section>
+        <h2>Paths</h2>
+        <dl>
+          ${row('userData', d.paths.userData)}
+          ${row('dataDir', d.paths.dataDir)}
+          ${row('MCP stdio', d.paths.mcpStdio)}
+          ${row('API server', d.paths.apiServer)}
+        </dl>
+      </section>
+      <section>
+        <h2>Logs</h2>
+        <dl>${(d.logs||[]).map(l => row(l.name, l.bytes + ' B')).join('') || '<dt>—</dt><dd>none</dd>'}</dl>
+        <h2 style="margin-top:10px">Recent API log tail</h2>
+        <pre>${escapeHtml(d.logTail || '(empty)')}</pre>
+      </section>`;
+    document.getElementById('sub').textContent =
+      apiOk ? `Local API reachable · level ${d.api.level || '?'} · ${d.claudeDesktop.connected ? 'Claude Desktop connected' : 'Claude Desktop not connected'}` : 'Local API NOT reachable — start JAK Shield and retry.';
+  } catch (e) {
+    body.className = '';
+    body.innerHTML = `<span class="bad">Failed to gather diagnostics: ${escapeHtml(String(e && e.message || e))}</span>`;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;' }[c]));
+}
+
+document.getElementById('refresh').addEventListener('click', render);
+document.getElementById('copy').addEventListener('click', async () => {
+  if (!last) return;
+  const report = 'JAK Shield diagnostics report\nGenerated: ' + new Date().toISOString() + '\n\n' + JSON.stringify(last, null, 2);
+  await navigator.clipboard.writeText(report);
+  const b = document.getElementById('copy'); const t = b.textContent; b.textContent = 'Copied!';
+  setTimeout(() => { b.textContent = t; }, 1200);
+});
+render();
+</script>
+</body>
+</html>

@@ -23,7 +23,12 @@ export class TrayController {
   private level: string | undefined = undefined;
   private connected = false;
 
-  constructor(private services: ServiceManager, private onOpen: () => void, private onQuit: () => void) {}
+  constructor(
+    private services: ServiceManager,
+    private onOpen: () => void,
+    private onQuit: () => void,
+    private onDiagnostics: () => void = () => {},
+  ) {}
 
   async init(): Promise<void> {
     const iconPath = join(__dirname, '..', 'static', 'tray.png');
@@ -59,6 +64,7 @@ export class TrayController {
       { label: this.connected ? 'Claude Desktop: connected' : 'Claude Desktop: not connected', enabled: false },
       { type: 'separator' },
       { label: 'Open dashboard', click: () => this.onOpen() },
+      { label: 'Diagnostics…', click: () => this.onDiagnostics() },
       { type: 'separator' },
       { label: 'Quit JAK Shield', click: () => this.onQuit() },
     ];

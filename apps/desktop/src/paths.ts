@@ -29,10 +29,13 @@ function resourcesRoot(): string {
   return app.isPackaged ? process.resourcesPath : app.getAppPath();
 }
 
-/** Built API server entry (ESM `node dist/server.js`). */
+/** Built API server entry. Packaged = self-contained esbuild CJS bundle (no node_modules). */
 export function apiServerPath(): string {
-  // In dev the repo is the app path; api is a sibling under apps/.
-  if (app.isPackaged) return join(process.resourcesPath, 'api', 'dist', 'server.js');
+  // Packaged: the esbuild-bundled self-contained CJS (verified to boot + gate
+  // with no node_modules — see scripts/verify-bundled-api.mjs). A companion
+  // package.json ships at resources/api/package.json so the bundled MCP
+  // server's createRequire('../package.json') resolves at runtime.
+  if (app.isPackaged) return join(process.resourcesPath, 'api', 'bin', 'server.cjs');
   return join(app.getAppPath(), 'apps', 'api', 'dist', 'server.js');
 }
 
