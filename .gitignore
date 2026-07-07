@@ -48,3 +48,8 @@ desktop.ini
 # Claude Code / IDE local state
 .claude/
 scripts/install-claude-desktop-mcp.mjs.local
+
+# Desktop app build artifacts (bundled API, portable node, NSIS output, generated manifest)
+apps/desktop/staging/
+apps/desktop/release/
+apps/desktop/release.electron-builder.yml
