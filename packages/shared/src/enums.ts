@@ -84,4 +84,6 @@ export enum AuditAction {
   FLOODGATE_EXITED = 'FLOODGATE_EXITED',
   /** A tool call was blocked because the floodgate was closed. */
   FLOODGATE_BLOCKED_CALL = 'FLOODGATE_BLOCKED_CALL',
+  /** A protected connector (e.g. Claude Desktop) was connected or disconnected from JAK Shield. */
+  CONNECTOR_CONFIG_CHANGED = 'CONNECTOR_CONFIG_CHANGED',
 }
