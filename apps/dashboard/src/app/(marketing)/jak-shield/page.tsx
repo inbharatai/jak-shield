@@ -45,7 +45,7 @@ export default function JakShieldLanding() {
             Download for Windows
           </Link>
           <Link href="/jak-shield/docs" className="btn">
-            Watch Demo
+            Read the docs
           </Link>
           <a
             href="https://github.com/inbharatai/jak-shield"

@@ -8,6 +8,7 @@ const LINKS: { href: string; label: string }[] = [
   { href: '/jak-shield/features', label: 'Features' },
   { href: '/jak-shield/download', label: 'Download' },
   { href: '/jak-shield/docs', label: 'Docs' },
+  { href: '/jak-shield/early-tester-guide', label: 'Early testers' },
   { href: '/jak-shield/faq', label: 'FAQ' },
 ];
 
