@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import type { SettingsStore } from '@jak-shield/risk-detectors';
 import type { ApprovalQueue } from './queue.js';
 import { InMemoryApprovalQueue } from './memory-queue.js';
+import { JsonFileApprovalQueue } from './file-queue.js';
 import { PrismaApprovalQueue } from './prisma-queue.js';
 import { PrismaSettingsStore } from './prisma-settings.js';
 import { createLogger } from '@jak-shield/shared';
@@ -29,8 +30,12 @@ export function getApprovalQueue(): ApprovalQueue {
   if (process.env.DATABASE_URL) {
     log.info('Using PrismaApprovalQueue (DATABASE_URL configured)');
     queueInstance = new PrismaApprovalQueue();
+  } else if (process.env.JAK_SHIELD_DATA_DIR) {
+    const file = `${process.env.JAK_SHIELD_DATA_DIR}/approvals.json`;
+    log.info(`Using JsonFileApprovalQueue (${file}) — durable local mode, no Postgres`);
+    queueInstance = new JsonFileApprovalQueue(file);
   } else {
-    log.info('Using InMemoryApprovalQueue (no DATABASE_URL set — non-persistent)');
+    log.info('Using InMemoryApprovalQueue (no DATABASE_URL / JAK_SHIELD_DATA_DIR set — non-persistent)');
     queueInstance = new InMemoryApprovalQueue();
   }
   return queueInstance;

@@ -3,6 +3,7 @@ import { newAuditId } from '@jak-shield/core';
 import { redactJsonForPersistence } from '@jak-shield/dlp';
 import type { AuditEntry, AuditQueryFilter, AuditSink } from './sink.js';
 import { ConsoleAuditSink } from './sink.js';
+import { JsonFileAuditSink } from './file-sink.js';
 
 export interface AuditLogInput {
   tenantId: string;
@@ -53,6 +54,9 @@ export function getAuditLogger(): AuditLogger {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { PrismaAuditSink } = require('./prisma-sink.js') as typeof import('./prisma-sink.js');
     defaultInstance = new AuditLogger(new PrismaAuditSink());
+  } else if (process.env.JAK_SHIELD_DATA_DIR) {
+    const file = `${process.env.JAK_SHIELD_DATA_DIR}/audit.ndjson`;
+    defaultInstance = new AuditLogger(new JsonFileAuditSink(file));
   } else {
     defaultInstance = new AuditLogger();
   }
