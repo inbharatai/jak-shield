@@ -165,6 +165,8 @@ docker-compose up -d
 # MCP gateway: http://localhost:4101/mcp/<tenantId> · Dashboard: http://localhost:3000 · API: http://localhost:4100
 ```
 
+> **Local-first by default.** The API binds to `127.0.0.1` (loopback) so a single-user local install never exposes itself to the LAN; the Docker image opts back into `0.0.0.0` via `ENV SHIELD_API_HOST=0.0.0.0` so the container stays network-facing. CORS is restricted to the local dashboard origin by default (`SHIELD_DASHBOARD_URL` to override) instead of reflecting any origin with credentials — a browser-CSRF guard against the local API. See [`.env.example`](./.env.example).
+
 ### One-click install via Smithery
 
 > **https://smithery.ai/servers/reetu004/jak-shield** *(see [`docs/PUBLISH_TO_SMITHERY.md`](./docs/PUBLISH_TO_SMITHERY.md))* — driven by [`smithery.yaml`](./smithery.yaml); Smithery handles config schema + secrets prompting.
@@ -542,16 +544,19 @@ A seam — not an integration. `JAK_LOCAL_AI_ENABLED=true` + `SHIELD_LOCAL_AI_UR
 
 ## 📈 Test & benchmark results
 
-Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs` — run live on 2026-07-06.
+Reproducible: `pnpm build && pnpm test && pnpm bench && node bench/perf-bench.mjs` — run live on 2026-07-07.
 
 | Suite | Result |
 |---|---|
-| Clean build | **34 / 34 build tasks** ✅ (37 workspace packages) |
-| Unit + security tests | **551 passing** — 211 risk-detectors · 109 policy-engine · 60 dlp · 43 e2e security · 27 prompt-injection · 25 core · 17 auth · 12 mcp-server · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway ✅ |
+| Clean build | **35 / 35 build tasks** ✅ (37 workspace packages) |
+| Typecheck | **63 / 63** turbo tasks ✅ |
+| Unit + security tests | **587 passing** (`pnpm test:unit`, 70 files) — 211 risk-detectors · 109 policy-engine · 60 dlp · 45 e2e security · 27 prompt-injection · 25 core · 19 desktop · 17 auth · 12 mcp-server · 10 social · 9 openai-classifier · 8 observability · 7 audit-log · 7 vercel-ai · 6 approval-gateway ✅ |
+| 24-step install e2e | **21 PASS · 3 SKIP (GUI/clean-VM) · 0 FAIL** — drives the bundled API + Claude-Desktop connect/restore end-to-end ✅ |
 | Adversarial bench | **56 / 56 (100 %)** — 45 tool-call + 11 artifact ✅ |
 | Lint gate | `eslint . --ext .ts,.tsx --max-warnings=0` — 0 problems, enforced in CI ✅ |
-| Decision latency | **~1300–1700 dec/sec** · p50 **~0.5 ms** · p95 **~1–2 ms** · p99 **~2 ms** · max ~4 ms ✅ (host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
-| Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin >30× on this host, wider when idle |
+| Decision latency | **~1300–1700 dec/sec** · p50 **~0.5 ms** · p95 **~1–2 ms** · p99 **~2 ms** · max ~4 ms ✅ (in-process `decide()`, host-load-dependent; the hard guarantee is the CI-enforced p95 < 50 ms SLO below) |
+| HTTP decision latency | p50 **6.1 ms** · p95 **11.2 ms** · p99 **16.4 ms** (`node bench/perf-bench.mjs`, 1000 real loopback HTTP decisions — full Fastify lifecycle, not in-process) ✅ |
+| Decision SLO | p95 < 50 ms — **enforced in CI** (`bench/perf-bench.mjs` exits non-zero on regression); observed margin >4× on this host, wider when idle |
 
 <details>
 <summary><b>📊 Full benchmark breakdown</b></summary>
@@ -607,7 +612,8 @@ Compliance tags emitted: HIPAA: 2 · DPDP: 2 · FERPA: 1 · GDPR: 1 · CCPA: 1 �
 - ❌ **No SOC 2, no pentest, no customer reference yet.** Pre-customer, by design — open-source first. The full roadmap is in [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md). Most *technical* controls auditors check are already shipping (RBAC, encryption at rest, HMAC-signed decisions, tamper-evident audit, multi-window anomaly detection). What's missing is the audit engagement + policy paperwork + observation window. ~$30–60K and 6–9 months when there's a customer asking for it.
 - ❌ **Not "better than Lakera / Nightfall."** Never measured head-to-head. They have ML-trained models we don't. We're shaped differently — MCP-native, deterministic, fully open.
 - ❌ **Real ≠ infallible.** Phase 3 made the detectors real and live, but a real RDAP lookup, a real OSV.dev query, a real Open Corporates officer graph, and real local-forensics are each still *one signal among many* — they raise confidence, they don't grant certainty. A tender that passes every check can still be crooked; a clean deepfake scan is never an authenticity verdict.
-- ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, `openai-classifier`, and `mcp-server`. v0.5 adds real tests for the floodgate gate (20), the security-level module (16), the signed-audit helper (6), the local-AI booster contract (14), the floodgate MCP tools (6), and a real Fastify HTTP integration of the `/api/floodgate` control plane (12) — no mocks, the real route lifecycle via `app.inject()`. Still **no dedicated unit tests** for the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
+- ⚠️ **Lint gate now enforced; coverage improved but not complete.** CI runs `eslint . --ext .ts,.tsx --max-warnings=0` between typecheck and build — a real repo-wide static-analysis gate (the root `lint` script is no longer the no-op `turbo run lint`). The security-critical core is now unit-tested in isolation: policy-engine, dlp, prompt-shield, risk-detectors, core, the e2e security suite, **plus** `auth`, `audit-log`, `approval-gateway`, `openai-classifier`, and `mcp-server`. v0.5 adds real tests for the floodgate gate (20), the security-level module (16), the signed-audit helper (6), the local-AI booster contract (14), the floodgate MCP tools (6), and a real Fastify HTTP integration of the `/api/floodgate` control plane (12) — no mocks, the real route lifecycle via `app.inject()`. The desktop supervisor now has real-child-process regression tests for per-service restart and the missing-dashboard case. Still **no dedicated unit tests** for the connectors other than `social` — they're exercised by the integration suite, not in isolation. That remaining gap is on the next-steps list, not done.
+- ⚠️ **Desktop installer: engine verified, .exe assembly needs a symlink-capable runner.** The local `pnpm --filter @jak-shield/desktop package` builds + verifies the self-contained API bundle (it boots and gates a dangerous `DROP TABLE` with no `node_modules`), the MCP stdio bundle, the Electron shell, and icons — all real. Assembling the final NSIS `.exe` on a default Windows machine fails for **environment** reasons, not code: electron-builder's `winCodeSign` cache needs symlink privilege to extract two macOS `.dylib` symlinks, and the Next standalone dashboard build needs the same privilege for `@vercel/nft` to trace pnpm's symlinked `node_modules`. Both require Windows Developer Mode or an admin shell. The reproducible path is the [`package.yml`](./.github/workflows/package.yml) GitHub Actions workflow (`windows-latest`, which runs as admin and can create symlinks) — it runs the full gate then builds the unsigned early-tester installer + checksums and uploads them as artifacts. Full packaging + release + clean-VM checklist: [`docs/PACKAGING.md`](./docs/PACKAGING.md). **Do not call the desktop install "plug-and-play" until the 24-step e2e's 3 GUI/clean-VM steps pass on a real clean-VM install** (steps 22–24 are honestly SKIP for now).
 - ✅ **What is true:** the engine is fast, signed, modular, and runs the end-to-end MCP decision pipeline at p95 ~1–2 ms (well under the 50 ms SLO; host-load-dependent). The taint tracker + capability tokens are genuinely novel for MCP. The Floodgate closes every dangerous path in one move and survives restarts. Every outward action (Stripe webhook, social publish, corporate-registry lookup, ML booster) is wired to the real API and honestly refuses when unconfigured. The local-AI booster is an off-by-default seam — no model is downloaded, no runtime dependency is added, and it can only escalate.
 
 Regulated buyer — bank, hospital, school? Talk to us before deploying. We'll be honest about what's ready and what isn't.
@@ -775,6 +781,7 @@ JAK Shield is free and open-source. If your company benefits, [sponsor](https://
 |---|---|
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | The engine, end to end |
 | [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) | Render · Fly · Vercel · Docker · k8s |
+| [`docs/PACKAGING.md`](./docs/PACKAGING.md) | Desktop NSIS build · release checklist · clean-VM install steps |
 | [`docs/SOC2_ROADMAP.md`](./docs/SOC2_ROADMAP.md) | Honest SOC 2 readiness roadmap |
 | [`docs/PUBLISH_TO_SMITHERY.md`](./docs/PUBLISH_TO_SMITHERY.md) | Smithery `.mcpb` publishing |
 | [`docs/COPILOT_PROMPTS.md`](./docs/COPILOT_PROMPTS.md) | Copy-paste prompts for Claude / Cursor / Copilot |

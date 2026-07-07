@@ -1,0 +1,138 @@
+# Packaging, release & clean-VM checklist (JAK Shield desktop)
+
+This is the **durable** guide for producing the Windows NSIS desktop installer and
+cutting a release. It complements the per-run `apps/desktop/release/BUILD-REPORT.md`
+that `scripts/package.mjs` writes each build (that file is git-ignored — it is a
+build artefact, not a source document).
+
+---
+
+## 1. What the installer contains (all real, no dummies)
+
+`apps/desktop/scripts/package.mjs` orchestrates the build and **verifies** each
+piece before it ships:
+
+| Piece | Source | Verified how |
+|---|---|---|
+| Electron shell (main + preload) | `apps/desktop/dist/` (`tsc`) | typecheck + 19 desktop unit tests |
+| Self-contained API | `staging/api/bin/server.cjs` (esbuild CJS, **no `node_modules`**) | `scripts/verify-bundled-api.mjs` boots it and asserts it blocks a `DROP TABLE` (`rule:dangerous-sql`) — fails the package if not |
+| MCP stdio server | `packaging/claude-desktop/build/server/stdio.cjs` (Smithery build) | required to exist (hard error) |
+| Dashboard (Next standalone) | `apps/dashboard/.next/standalone` | **optional** — see §2 |
+| Portable Node | `staging/node/node.exe` | **optional** — see §3 |
+| Icons | `build/icon.ico` (`scripts/generate-icons.mjs`) | always |
+
+`release.electron-builder.yml` is generated per run with **only the `extraResources`
+whose sources actually exist** (electron-builder errors on a missing `from`), so the
+installer is always internally consistent.
+
+---
+
+## 2. The two real failure modes (environment, not code)
+
+On a default Windows machine **without Developer Mode or an admin shell**, two steps
+fail because Windows denies symlink creation to non-admin/non-Developer-Mode processes:
+
+1. **electron-builder's `winCodeSign` cache** — its 7z archive contains two macOS
+   `.dylib` *symlinks* (`libcrypto.dylib`, `libssl.dylib`); extracting them needs
+   symlink privilege. `7za -snld` exits with `EPERM`/status 2 and electron-builder
+   aborts. No `.exe` is produced.
+2. **The Next standalone dashboard build** — `@vercel/nft` traces pnpm's symlinked
+   `node_modules` and creates symlinks in `.next/standalone`; same EPERM.
+
+Both are **Windows-symlink prerequisites**, not JAK Shield defects. The core product
+(tray, approval popups, security engine, diagnostics, MCP) does not need either.
+
+### Legitimate ways to produce the installer
+
+- **GitHub Actions (recommended, reproducible).** Run the
+  [`package.yml`](../.github/workflows/package.yml) workflow
+  (`workflow_dispatch` from the Actions tab, or push a `v*` tag). It runs on
+  `windows-latest`, which executes as admin and **can** create symlinks, so both
+  steps succeed. It runs the full gate first (typecheck, lint, build, security
+  suite, unit tests, adversarial bench), then packages, generates `SHA256SUMS`,
+  and uploads the installer + manifest + `BUILD-REPORT.md` as a workflow artefact
+  (30-day retention). **No auto-release, no secrets** — the installer is unsigned
+  (SmartScreen warns, which is honest for a pre-release).
+- **Local Windows with Developer Mode.** Enable *Settings → For developers →
+  Developer Mode*, then `pnpm --filter @jak-shield/desktop package`. Or run from
+  an admin shell.
+- **Cross-build on Linux/macOS.** `pnpm --filter @jak-shield/desktop package`
+  there targets `win/x64` via electron-builder (no Windows symlink limit).
+
+### If you want the installer without the dashboard bundle
+
+`workflow_dispatch` input `dashboard=0` (or `JAK_SHIELD_NO_DASHBOARD_STANDALONE=1`
+locally) skips the standalone build. The installer ships without the web dashboard;
+the tray, popups, engine, and diagnostics still work.
+
+---
+
+## 3. Portable Node (optional)
+
+`scripts/fetch-portable-node.mjs` downloads a Node runtime into `staging/node/` so
+the install does not require Node on PATH. On failure the build **warns** (not errors)
+and the install requires Node on PATH. This is an optional convenience, not a
+correctness requirement.
+
+---
+
+## 4. Release checklist
+
+Before tagging a release:
+
+- [ ] On `feature/local-plug-and-play` (never `main`): all focused commits landed,
+  history **not** rewritten, no `node_modules`/build caches/electron caches/temp
+  logs/test secrets/installer binaries committed.
+- [ ] `git status` clean; `git diff --check` shows no whitespace errors; no debug
+  `console.log`/secrets/temp files in the diff.
+- [ ] `pnpm install --frozen-lockfile` passes (lockfile current).
+- [ ] `pnpm lint` → 0 problems.
+- [ ] `pnpm typecheck` → 63/63.
+- [ ] `pnpm build` → 35/35.
+- [ ] `pnpm test:unit` → 587 passing.
+- [ ] `pnpm --filter @jak-shield/tests test` → 45 passing (security suite).
+- [ ] `pnpm bench` → 56/56, no failures.
+- [ ] `node apps/desktop/tests/install-e2e.mjs` → 21 PASS / 3 SKIP / 0 FAIL.
+- [ ] `node bench/perf-bench.mjs` → p95 < 50 ms (SLO).
+- [ ] `pnpm --filter @jak-shield/desktop prepackage` → bundled API **VERIFIED**
+  (boots + gates a dangerous call).
+- [ ] [`package.yml`](../.github/workflows/package.yml) run **green** on the tag;
+  download the installer + `SHA256SUMS` artefact.
+- [ ] README "Test & benchmark results" table reflects the current counts.
+- [ ] Tag `vX.Y.Z` only after the packaging workflow is green for that tag.
+
+---
+
+## 5. Clean-VM install checklist (the 3 e2e steps that are SKIP here)
+
+The 24-step e2e harness (`apps/desktop/tests/install-e2e.mjs`) drives the engine +
+filesystem end-to-end and is **21 PASS / 3 SKIP / 0 FAIL**. The 3 SKIPs require a
+graphical desktop / a clean VM this sandbox cannot provide. Run these manually on a
+clean Windows VM (Developer Mode enabled) before declaring the install "plug-and-play":
+
+- [ ] **Step 22 — Tray icon + approval popup render.** Launch the packaged app.
+  Confirm the tray shows "Protection ON · Standard". Trigger a require-approval
+  call; confirm the native popup renders tool/risk/reason and that Approve/Reject
+  round-trips to the engine.
+- [ ] **Step 23 — First-run onboarding window.** Delete `userData/data/onboarding.json`,
+  relaunch. Confirm the 3-step onboarding (engine health → protect Claude Desktop →
+  choose level) completes and the dashboard then opens.
+- [ ] **Step 24 — NSIS install + uninstall on a clean VM.** On a clean Windows VM
+  (Developer Mode enabled), run the NSIS installer; confirm per-user install +
+  shortcuts. Then **uninstall** and confirm `claude_desktop_config.json` is restored
+  from the `.pre-jak-shield` backup (the `installer.nsh` `customUnInstall` hook).
+
+**Until steps 22–24 pass on a real clean-VM install, the desktop install is NOT
+"plug-and-play" and NOT "production-ready" — it is "ready for controlled early
+testing."**
+
+---
+
+## 6. Honest status (as of 2026-07-07)
+
+- Engine + API + MCP + dashboard: all build, typecheck, lint, and test green
+  (587 unit + 45 security + 56/56 bench + 21/24 e2e). The security engine is the
+  same verified engine shipped in the tagged v0.5.0 npm/Smithery/.mcpb releases.
+- Desktop NSIS `.exe`: **not yet assembled on a clean VM**. The `package.yml`
+  workflow is the path to produce it; run it and complete §5 before any
+  "plug-and-play" claim.
