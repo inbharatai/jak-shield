@@ -12,5 +12,8 @@ FROM node:20-alpine
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 COPY --from=builder /app /app
+# The API defaults to loopback (local-first safety). A container is a deliberate
+# network-facing deploy, so opt in to binding all interfaces explicitly here.
+ENV SHIELD_API_HOST=0.0.0.0
 EXPOSE 4100
 CMD ["node", "apps/api/dist/server.js"]

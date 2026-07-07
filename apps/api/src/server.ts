@@ -32,7 +32,11 @@ import { rateLimitMiddleware } from './middleware/rate-limit.js';
 const log = createLogger('api');
 
 const PORT = Number(process.env.SHIELD_API_PORT ?? 4100);
-const HOST = process.env.SHIELD_API_HOST ?? '0.0.0.0';
+// Default to loopback. JAK Shield is a local-first security product: the API
+// must not be reachable from the network unless a deploy explicitly opts in.
+// Cloud/Docker deploys set SHIELD_API_HOST=0.0.0.0 (see Dockerfile.api +
+// .env.example); the desktop shell sets 127.0.0.1 explicitly regardless.
+const HOST = process.env.SHIELD_API_HOST ?? '127.0.0.1';
 
 async function main(): Promise<void> {
   // Fail-boot if production secrets aren't configured.
@@ -53,8 +57,14 @@ async function main(): Promise<void> {
   const app = Fastify({ logger: false });
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cookie, { secret: process.env.JAK_SHIELD_COOKIE_SECRET ?? 'dev-cookie-secret-change-me' });
+  // CORS: default to the local dashboard origin only. With `origin: true` +
+  // credentials, any website the user visits could drive credentialed requests
+  // at the local API (and, in auth-optional local mode, act as admin — e.g.
+  // close the floodgate). Restricting to the dashboard origin blocks that
+  // browser-CSRF vector while a cloud deploy sets SHIELD_DASHBOARD_URL.
+  const dashOrigin = process.env.SHIELD_DASHBOARD_URL ?? `http://127.0.0.1:${process.env.JAK_SHIELD_DASH_PORT ?? 3000}`;
   await app.register(cors, {
-    origin: process.env.SHIELD_DASHBOARD_URL ?? true,
+    origin: dashOrigin,
     credentials: true,
   });
 
