@@ -167,11 +167,10 @@ importers:
         version: 5.9.3
 
   apps/desktop:
-    dependencies:
-      '@jak-shield/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
     devDependencies:
+      '@types/node':
+        specifier: ^22.10.7
+        version: 22.19.18
       electron:
         specifier: ^33.0.0
         version: 33.4.11
@@ -181,6 +180,9 @@ importers:
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
+      vitest:
+        specifier: ^3.2.6
+        version: 3.2.6(@types/debug@4.1.13)(@types/node@22.19.18)(jiti@2.7.0)
 
   apps/extension: {}
 
