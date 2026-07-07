@@ -10,12 +10,18 @@ name: Package (Windows NSIS)
 #      symlinked node_modules, which also needs symlink privilege.
 # GitHub Actions windows-latest runners run as admin and CAN create symlinks,
 # so both succeed here. This workflow is the legitimate, maintainable path to
-# the .installer that a developer machine without Developer Mode cannot produce.
+# the installer that a developer machine without Developer Mode cannot produce.
 #
 # No auto-release. This builds the unsigned early-tester installer and uploads
 # it as a workflow artifact for manual download + manual release. No signing
 # secrets are required (electron-builder produces an unsigned installer when
 # WIN_CSC_LINK is unset — SmartScreen will warn, which is honest for a pre-release).
+#
+# Least privilege: `permissions: contents: read` only — no repo writes, no
+# secrets, no OIDC. Actions are major-version pinned (@v4) rather than
+# commit-SHA-pinned: this workflow uses NO secrets, so the marginal supply-chain
+# benefit of SHA-pinning does not justify the maintenance cost of manual bump
+# tracking (Dependabot keeps @v4 current). This is the documented trade-off.
 
 on:
   workflow_dispatch:
@@ -42,6 +48,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Symlink preflight — DO NOT assume windows-latest can create symlinks.
+      # If the runner image ever loses SeCreateSymbolicLinkPrivilege, fail HERE
+      # with a precise explanation instead of a confusing electron-builder/nft
+      # failure deep in the packaging step.
+      - name: Symlink capability preflight
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:TEMP ("jakshield-symlink-probe-" + [System.Guid]::NewGuid().ToString("N").Substring(0,8))
+          New-Item -ItemType Directory -Path $probe | Out-Null
+          $target = Join-Path $probe "target.txt"; "ok" | Out-File $target
+          $link = Join-Path $probe "link.txt"
+          $canSym = $true
+          try { New-Item -ItemType SymbolicLink -Path $link -Target $target -ErrorAction Stop | Out-Null }
+          catch { $canSym = $false }
+          Write-Host "::group::Symlink capability diagnostic"
+          Write-Host ("Runner: {0}" -f $env:RUNNER_NAME)
+          Write-Host ("OS: {0}" -f $env:ImageOS)
+          $priv = whoami /priv 2>$null | Select-String "SeCreateSymbolicLinkPrivilege"
+          Write-Host ("SeCreateSymbolicLinkPrivilege present: {0}" -f [bool]$priv)
+          $dev = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
+          Write-Host ("Developer Mode (AllowDevelopmentWithoutDevLicense): {0}" -f $dev)
+          Write-Host ("Symlink create succeeded: {0}" -f $canSym)
+          Write-Host "::endgroup::"
+          if (-not $canSym) {
+            Write-Host "::error::This runner CANNOT create symbolic links. JAK Shield packaging requires symlink privilege (electron-builder winCodeSign cache .dylib symlinks + Next standalone @vercel/nft tracing of pnpm's symlinked node_modules). Fix: use windows-latest (GitHub-hosted runners run as admin and CAN create symlinks), or enable Windows Developer Mode / grant SeCreateSymbolicLinkPrivilege on a self-hosted runner. Do NOT retry — this will fail the same way until the runner image is fixed."
+            exit 1
+          }
+          Remove-Item -Recurse -Force $probe
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -65,7 +100,10 @@ jobs:
         run: pnpm --filter @jak-shield/approval-gateway prisma generate
 
       # Full quality gate BEFORE packaging — a broken build must never produce
-      # an installer. Mirrors CI (ci.yml) so the artifact is gated identically.
+      # an installer. Mirrors CI (ci.yml). The workspace-unit-tests step runs
+      # the desktop suite too, which spawns a REAL headless Electron + REAL
+      # child processes on windows-latest (the closest thing to an e2e gate in
+      # CI — the dashboard package is excluded; it needs a graphical browser).
       - name: Typecheck
         run: pnpm typecheck
 
@@ -78,7 +116,7 @@ jobs:
       - name: Security test suite
         run: pnpm --filter @jak-shield/tests test
 
-      - name: Workspace unit tests
+      - name: Workspace unit tests (incl. desktop real-Electron integration)
         run: pnpm -r --filter '!@jak-shield/dashboard' test
 
       - name: Adversarial benchmark
@@ -94,36 +132,63 @@ jobs:
           JAK_SHIELD_NO_DASHBOARD_STANDALONE: ${{ github.event.inputs.dashboard == '0' && '1' || '0' }}
         run: pnpm --filter @jak-shield/desktop package
 
-      - name: Generate checksums
-        if: always()
+      # Honest gate: do NOT call packaging successful if only staging files
+      # were produced. A real NSIS .exe must exist in release/.
+      - name: Verify NSIS installer exists
         shell: pwsh
         run: |
           $rel = "apps/desktop/release"
-          if (Test-Path $rel) {
-            Get-ChildItem -Path $rel -Recurse -Include *.exe,*.yml,*.md,*.blockmap,*.yaml |
-              Where-Object { -not $_.PSIsContainer } |
-              ForEach-Object {
-                $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash
-                "$hash  $($_.Name)" | Out-File -FilePath "$rel/SHA256SUMS" -Append -Encoding utf8
-              }
-            if (Test-Path "$rel/SHA256SUMS") { Get-Content "$rel/SHA256SUMS" }
+          $exes = Get-ChildItem -Path $rel -Recurse -Filter *.exe -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer }
+          Write-Host "::group::Release directory contents"
+          Get-ChildItem -Path $rel -Recurse -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Write-Host ("{0}  {1:N0} bytes" -f $_.FullName, $_.Length) }
+          Write-Host "::endgroup::"
+          if (-not $exes -or $exes.Count -eq 0) {
+            Write-Host "::error::No NSIS installer (.exe) was produced in $rel. The packaging step uploaded only staging files — this is NOT a successful build. Inspect the BUILD-REPORT.md and the jak-shield-package-logs artifact for the orchestrator output."
+            exit 1
           }
+          foreach ($e in $exes) { Write-Host ("Installer: {0}  ({1:N0} bytes)" -f $e.Name, $e.Length) }
 
-      - name: Upload installer + build report
-        if: always()
+      - name: Generate checksums (SHA-256 of actual artifacts)
+        shell: pwsh
+        run: |
+          $rel = "apps/desktop/release"
+          $sums = Join-Path $rel "SHA256SUMS"
+          if (Test-Path $sums) { Remove-Item $sums -Force }
+          Get-ChildItem -Path $rel -Recurse -Include *.exe,*.yml,*.md,*.blockmap,*.yaml -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.PSIsContainer } |
+            ForEach-Object {
+              $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash
+              "$hash  $($_.Name)" | Out-File -FilePath $sums -Append -Encoding utf8
+            }
+          if (Test-Path $sums) { Write-Host "--- SHA256SUMS ---"; Get-Content $sums } else { Write-Host "::warning::No artifacts found to checksum" }
+
+      # Installer binary ONLY — fails hard if it is missing (belt-and-suspenders
+      # behind the verify step; separates the binary from the manifests/reports).
+      - name: Upload NSIS installer binary
         uses: actions/upload-artifact@v4
         with:
           name: jak-shield-windows-installer
           path: |
             apps/desktop/release/*.exe
-            apps/desktop/release/*.yml
-            apps/desktop/release/*.yaml
             apps/desktop/release/*.blockmap
+          if-no-files-found: error
+          retention-days: 30
+
+      # Manifests + reports, separate from the binary.
+      - name: Upload install manifest + build report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jak-shield-install-manifest
+          path: |
             apps/desktop/release/SHA256SUMS
+            apps/desktop/release/latest*.yml
+            apps/desktop/release/latest*.yaml
             apps/desktop/release/BUILD-REPORT.md
           if-no-files-found: warn
           retention-days: 30
 
+      # Full release dir (logs, intermediates) for forensics on failure.
       - name: Upload full release dir on failure
         if: failure()
         uses: actions/upload-artifact@v4

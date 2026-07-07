@@ -28,6 +28,7 @@ import { localRoutes } from './routes/local.js';
 import { diagnosticsRoutes } from './routes/diagnostics.js';
 import { metricsRoute } from './routes/metrics.js';
 import { rateLimitMiddleware } from './middleware/rate-limit.js';
+import { resolveCorsOrigins } from './cors-origins.js';
 
 const log = createLogger('api');
 
@@ -57,14 +58,16 @@ async function main(): Promise<void> {
   const app = Fastify({ logger: false });
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cookie, { secret: process.env.JAK_SHIELD_COOKIE_SECRET ?? 'dev-cookie-secret-change-me' });
-  // CORS: default to the local dashboard origin only. With `origin: true` +
-  // credentials, any website the user visits could drive credentialed requests
-  // at the local API (and, in auth-optional local mode, act as admin — e.g.
-  // close the floodgate). Restricting to the dashboard origin blocks that
-  // browser-CSRF vector while a cloud deploy sets SHIELD_DASHBOARD_URL.
-  const dashOrigin = process.env.SHIELD_DASHBOARD_URL ?? `http://127.0.0.1:${process.env.JAK_SHIELD_DASH_PORT ?? 3000}`;
+  // CORS: a fixed allowlist, never a reflected arbitrary origin. With
+  // `origin: true` + credentials, any website the user visits could drive
+  // credentialed requests at the local API (and, in auth-optional local mode,
+  // act as admin — e.g. close the floodgate). resolveCorsOrigins() returns the
+  // narrow loopback set for a local/desktop install (127.0.0.1, localhost, [::1]
+  // on the dashboard port) or ONLY the configured cloud dashboard origin when
+  // SHIELD_DASHBOARD_URL points at a non-loopback host. See cors-origins.ts.
+  const allowedOrigins = resolveCorsOrigins(process.env);
   await app.register(cors, {
-    origin: dashOrigin,
+    origin: allowedOrigins,
     credentials: true,
   });
 

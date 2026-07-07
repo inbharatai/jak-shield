@@ -14,7 +14,7 @@ piece before it ships:
 
 | Piece | Source | Verified how |
 |---|---|---|
-| Electron shell (main + preload) | `apps/desktop/dist/` (`tsc`) | typecheck + 19 desktop unit tests |
+| Electron shell (main + preload) | `apps/desktop/dist/` (`tsc`) | typecheck + 20 desktop unit tests (incl. a real-headless-Electron CSP guard that loads the static pages with the real preload + `sandbox:true`) |
 | Self-contained API | `staging/api/bin/server.cjs` (esbuild CJS, **no `node_modules`**) | `scripts/verify-bundled-api.mjs` boots it and asserts it blocks a `DROP TABLE` (`rule:dangerous-sql`) — fails the package if not |
 | MCP stdio server | `packaging/claude-desktop/build/server/stdio.cjs` (Smithery build) | required to exist (hard error) |
 | Dashboard (Next standalone) | `apps/dashboard/.next/standalone` | **optional** — see §2 |
@@ -48,11 +48,18 @@ Both are **Windows-symlink prerequisites**, not JAK Shield defects. The core pro
   [`package.yml`](../.github/workflows/package.yml) workflow
   (`workflow_dispatch` from the Actions tab, or push a `v*` tag). It runs on
   `windows-latest`, which executes as admin and **can** create symlinks, so both
-  steps succeed. It runs the full gate first (typecheck, lint, build, security
-  suite, unit tests, adversarial bench), then packages, generates `SHA256SUMS`,
-  and uploads the installer + manifest + `BUILD-REPORT.md` as a workflow artefact
-  (30-day retention). **No auto-release, no secrets** — the installer is unsigned
-  (SmartScreen warns, which is honest for a pre-release).
+  steps succeed. It first runs a **symlink-capability preflight** that fails with
+  a precise explanation if the runner can't create symlinks (rather than a
+  confusing deep electron-builder/nft failure), then the full gate (typecheck,
+  lint, build, security suite, unit tests incl. desktop real-Electron
+  integration, adversarial bench), then packages, **verifies the `.exe` exists
+  before calling packaging successful**, generates `SHA256SUMS` from the actual
+  artifacts, and uploads the **installer binary** (`if-no-files-found: error`),
+  the **install manifest** (`SHA256SUMS` + `latest*.yml` + `BUILD-REPORT.md`),
+  and on failure the **full release dir** — as three separate artefacts
+  (30-day retention). Least-privilege `permissions: contents: read`; no secrets,
+  no auto-release — the installer is unsigned (SmartScreen warns, honest for a
+  pre-release).
 - **Local Windows with Developer Mode.** Enable *Settings → For developers →
   Developer Mode*, then `pnpm --filter @jak-shield/desktop package`. Or run from
   an admin shell.
@@ -89,11 +96,12 @@ Before tagging a release:
 - [ ] `pnpm lint` → 0 problems.
 - [ ] `pnpm typecheck` → 63/63.
 - [ ] `pnpm build` → 35/35.
-- [ ] `pnpm test:unit` → 587 passing.
+- [ ] `pnpm test:unit` → 594 passing (72 files; incl. 6 api cors + real-headless-Electron CSP guard).
 - [ ] `pnpm --filter @jak-shield/tests test` → 45 passing (security suite).
+- [ ] `pnpm --filter @jak-shield/desktop test` → 20 passing (incl. real-Electron + real-child-proc integration).
 - [ ] `pnpm bench` → 56/56, no failures.
 - [ ] `node apps/desktop/tests/install-e2e.mjs` → 21 PASS / 3 SKIP / 0 FAIL.
-- [ ] `node bench/perf-bench.mjs` → p95 < 50 ms (SLO).
+- [ ] `node bench/perf-bench.mjs` → p95 < 50 ms (SLO; observed ~1.46 ms in-process).
 - [ ] `pnpm --filter @jak-shield/desktop prepackage` → bundled API **VERIFIED**
   (boots + gates a dangerous call).
 - [ ] [`package.yml`](../.github/workflows/package.yml) run **green** on the tag;
@@ -131,8 +139,32 @@ testing."**
 ## 6. Honest status (as of 2026-07-07)
 
 - Engine + API + MCP + dashboard: all build, typecheck, lint, and test green
-  (587 unit + 45 security + 56/56 bench + 21/24 e2e). The security engine is the
-  same verified engine shipped in the tagged v0.5.0 npm/Smithery/.mcpb releases.
+  (594 unit over 72 files + 45 security + 20 desktop + 56/56 bench + 21/24 e2e;
+  in-process `decide()` p95 ~1.46 ms). The security engine is the same verified
+  engine shipped in the tagged v0.5.0 npm/Smithery/.mcpb releases.
+- Desktop renderer hardening (verified, not assumed): the three static pages
+  (diagnostics / approval / onboarding) use CSP `script-src 'self'` with the
+  inline scripts moved into bundled external `.js` files; a real headless
+  Electron test loads each page with the real preload + `sandbox:true` +
+  `contextIsolation` and asserts the external script ran with zero CSP refusals.
+  All four windows run `sandbox:true` + `contextIsolation` + no `nodeIntegration`;
+  the preload touches only `contextBridge` + `ipcRenderer`. API CORS is a fixed
+  loopback allowlist (never a reflected origin) pinned by a real-`@fastify/cors`
+  test.
 - Desktop NSIS `.exe`: **not yet assembled on a clean VM**. The `package.yml`
   workflow is the path to produce it; run it and complete §5 before any
   "plug-and-play" claim.
+
+### Dependency + licence audit (2026-07-07)
+
+No release blockers. Tracked follow-ups only:
+
+| Finding | Class | Action |
+|---|---|---|
+| `pnpm audit --prod` | **0 vulnerabilities** | none — production runtime clean |
+| Electron 33.4.11 (desktop runtime + devDep): 5 advisories (2 low, 2 moderate [1 macOS-only — N/A on Windows], 1 high) — use-after-free / ASAR-integrity-bypass / clipboard crash. Patched ≥39.8.x (latest 43.0.0). | **HIGH (tracked follow-up)** | Bump Electron 33 → latest stable in a dedicated task before Plug-and-play/production. Not done now (major breaking upgrade; "no broad upgrades without need"). Practical exploitability is low here: the renderer is sandboxed loading only trusted local content, so the web-content-painting UAF and ASAR-bypass (needs on-disk write) are not realistic remote vectors. |
+| `node-tar` transitive (dev/build-only): 7 advisories (1 moderate, 6 high) — symlink/hardlink path traversal during extraction. | **INFORMATIONAL** | Build-tooling only; not in the shipped runtime; JAK Shield extracts no untrusted tarballs (only the portable Node archive from nodejs.org over HTTPS, size-verified). May dedupe via `pnpm.overrides` if desired; not a release blocker. |
+| Bundled portable Node **v20.18.1** (Node 20 LTS "Iron") — EOL April 2026 (no security patches). | **MEDIUM (tracked follow-up)** | Bump `fetch-portable-node.mjs` VERSION + CI Node to Node 22 LTS (Active LTS) before production. Not a runtime-input-parsing vector (runs only trusted local JAK Shield bundles). |
+| electron-builder 25.1.8 → 26.15.3; next 15.5.18 → 16.2.10; esbuild 0.25.12 → 0.28.1; @vercel/nft → 1.10.2. | **MEDIUM / INFORMATIONAL** | No known CVEs in the installed versions; bump alongside the Electron task or as needed. No broad upgrades without need. |
+| Licence compatibility: 15 external direct production deps — **none copyleft / non-permissive** (all MIT/Apache/permissive). Bundled portable Node's `LICENSE` + `third_partyLicenses.txt` ARE included in the installer (the flatten step copies them into `staging/node/`; `extraResources` bundles with `**/*`). | **none** | No licence blocker. |
+| Duplicate critical packages (react/react-dom/fastify/electron/next/zod): single versions only — no fragmentation. | **none** | No dedup needed. |
