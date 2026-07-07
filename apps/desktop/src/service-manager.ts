@@ -220,13 +220,19 @@ export class ServiceManager extends EventEmitter {
 
   /** Restart a single service after a crash. Restarts ONLY that service. */
   async restart(which: 'api' | 'dashboard'): Promise<void> {
+    // Treat the stop as intentional so the child's 'exit' handler reports
+    // 'stopped' (not 'crashed') and does NOT emit a spurious crash event.
     if (which === 'api') {
+      if (!this.apiProc) return;
+      this.shuttingDown = true;
       await this.stopOne(this.apiProc);
       this.apiProc = null;
       this.shuttingDown = false;
       await this.startApi();
     } else {
-      await this.stopOne(this.dashProc);
+      if (!this.dashProc && !this.dashMissing) return;
+      this.shuttingDown = true;
+      if (this.dashProc) await this.stopOne(this.dashProc);
       this.dashProc = null;
       this.shuttingDown = false;
       await this.startDashboard();

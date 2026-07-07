@@ -68,6 +68,18 @@ describe('GET /api/floodgate/status', () => {
     expect(body.blocked_call_count).toBe(0);
     expect(body.audit_signature_valid).toBe(true);
   });
+
+  // Regression: the diagnostics page + desktop client depend on these two
+  // fields being present on /status. A prior version of the route omitted them,
+  // which made the desktop diagnostics page silently render "—" for available
+  // levels and recent blocked calls.
+  test('surfaces available_levels + recent_blocked_calls for diagnostics', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/floodgate/status' });
+    const body = res.json();
+    expect(Array.isArray(body.recent_blocked_calls)).toBe(true);
+    expect(body.recent_blocked_calls.length).toBe(0);
+    expect(body.available_levels).toEqual(['normal', 'strict', 'paranoid', 'floodgate']);
+  });
 });
 
 describe('POST /api/floodgate/close', () => {
