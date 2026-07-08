@@ -3,11 +3,12 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { zodToJsonSchema } from './zod-to-json.js';
-import { SHIELD_TOOLS } from './shield-tools.js';
+import { SHIELD_TOOLS, enforceToolRole } from './shield-tools.js';
 import { listConnectorTools } from '@jak-shield/connectors-registry';
 import { registerAllConnectors } from '@jak-shield/connectors-bundle';
-import { createLogger } from '@jak-shield/shared';
+import { createLogger, UserRole } from '@jak-shield/shared';
 import { evaluateAndMaybeExecute, makeContext } from './evaluate.js';
+import { getTenantContext } from './tenant-context.js';
 import { getDurableSettingsStore } from '@jak-shield/approval-gateway';
 import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
 
@@ -79,6 +80,21 @@ export function createShieldServer(): Server {
     // shield.* tools have explicit handlers.
     const shieldDef = SHIELD_TOOLS.find((t) => t.name === name);
     if (shieldDef) {
+      // P0-5: control-plane RBAC. The role is the AUTHENTICATED ambient role (set
+      // by the HTTP transport from the API key) or the env default for stdio
+      // local mode — never the client-supplied context role (ctxFrom no longer
+      // honors identity fields, so a client cannot self-assert a higher role).
+      const role = getTenantContext()?.role
+        ?? (process.env.SHIELD_DEFAULT_USER_ROLE as UserRole | undefined)
+        ?? UserRole.TENANT_ADMIN;
+      const gate = enforceToolRole(shieldDef, role);
+      if (!gate.ok) {
+        log.warn(`shield tool '${name}' denied for role ${role} (requires ${gate.requiredRole})`);
+        return {
+          content: [{ type: 'text', text: jsonOut({ error: 'forbidden', requiredRole: gate.requiredRole, role }) }],
+          isError: true,
+        };
+      }
       try {
         const parsed = shieldDef.inputSchema.parse(args ?? {});
         const result = await shieldDef.handler(parsed);

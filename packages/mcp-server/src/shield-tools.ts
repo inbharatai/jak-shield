@@ -3,22 +3,51 @@ import { ApprovalStatus, AuditAction, AuditSeverity, RiskLevel, UserRole, type P
 
 /**
  * Convert a JSON-RPC supplied context (plain string fields) into the partial
- * ToolCallContext shape that makeContext() accepts. Replaces the previous
- * `role as never` casts.
+ * ToolCallContext shape that makeContext() accepts.
+ *
+ * P0-5: identity fields (tenantId / userId / role) are deliberately NOT pulled
+ * from the client-supplied context — an MCP client (agent) must not be able to
+ * self-assert a privileged role or a different tenant. Identity comes from the
+ * authenticated ambient context (set by the HTTP transport from the API key) or
+ * the env defaults (stdio local mode), both inside `makeContext()`. Only non-
+ * identity metadata (agentId / sessionId / clientName) is honored from the call.
  */
 function ctxFrom(raw: Record<string, string> | undefined): Parameters<typeof makeContext>[0] {
   if (!raw) return {};
-  const out: Parameters<typeof makeContext>[0] = {
-    tenantId: raw.tenantId,
-    userId: raw.userId,
+  return {
     agentId: raw.agentId,
     sessionId: raw.sessionId,
     clientName: raw.clientName,
   };
-  if (raw.role && (Object.values(UserRole) as string[]).includes(raw.role)) {
-    out.role = raw.role as UserRole;
+}
+
+/**
+ * Role privilege order (mirrors apps/api auth middleware). Higher index = more
+ * privileged. Used to gate control-plane shield.* tools by `minRole`.
+ */
+const ROLE_RANK: Record<UserRole, number> = {
+  [UserRole.EXTERNAL_AUDITOR]: 0,
+  [UserRole.END_USER]: 1,
+  [UserRole.REVIEWER]: 2,
+  [UserRole.OPERATOR]: 3,
+  [UserRole.TENANT_ADMIN]: 4,
+};
+
+/**
+ * P0-5 control-plane RBAC gate. Returns ok when the caller's role is at least
+ * `def.minRole` (or the tool declares no minimum). Used by the MCP dispatch
+ * before invoking a shield.* handler so an END_USER agent cannot call admin
+ * tools (set_security_level, override_block, reopen_floodgate, …).
+ */
+export function enforceToolRole(
+  def: ShieldToolDefinition,
+  role: UserRole,
+): { ok: true } | { ok: false; error: 'forbidden'; requiredRole: UserRole; role: UserRole } {
+  if (!def.minRole) return { ok: true };
+  if (ROLE_RANK[role] < ROLE_RANK[def.minRole]) {
+    return { ok: false, error: 'forbidden', requiredRole: def.minRole, role };
   }
-  return out;
+  return { ok: true };
 }
 import { detectInjection, detectInjectionV2, detectInjectionV2WithBooster, getProtectAiBooster, injectionBoosterEnabled, sanitizeToolOutput } from '@jak-shield/prompt-shield';
 import { detectPII, detectPIIv2, detectPIIv2WithNer, getPresidioNerProvider, piiNerEnabled, redactPII, scanAndRedact, scanAndRedactObject } from '@jak-shield/dlp';
@@ -80,6 +109,16 @@ export interface ShieldToolDefinition {
   description: string;
   inputSchema: z.ZodType<unknown>;
   handler: (args: unknown) => Promise<unknown>;
+  /**
+   * Minimum role required to invoke this tool via the MCP dispatch (P0-5 RBAC).
+   * Omit for agent-facing / read-only tools (available to END_USER). Set to
+   * OPERATOR for control-plane mutations (set_security_level, override_block,
+   * pause/resume, policy/sector/watchlist changes, close_floodgate, audit_event)
+   * and TENANT_ADMIN for the most privileged (issue_capability_token,
+   * reopen_floodgate). The gate uses the AUTHENTICATED ambient role, not the
+   * client-supplied context role.
+   */
+  minRole?: UserRole;
 }
 
 const ContextSchema = z.object({
@@ -257,6 +296,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.audit_event',
+    minRole: UserRole.OPERATOR,
     description: 'Write a custom audit event for an action the agent took or considered.',
     inputSchema: z.object({
       action: z.string(),
@@ -383,6 +423,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
 
   {
     name: 'shield.issue_capability_token',
+    minRole: UserRole.TENANT_ADMIN,
     description: 'Issue a short-lived, single-use, scoped capability token bound to exactly one tool call (tenant + tool name + args hash). Even if intercepted, the token cannot be used for any other call.',
     inputSchema: z.object({
       tool_name: z.string(),
@@ -499,6 +540,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
 
   {
     name: 'shield.override_block',
+    minRole: UserRole.OPERATOR,
     description:
       'Accept the risk on an overridable BLOCK decision and proceed. Returns a single-use override token AND starts a heightened-scrutiny window — the next ~10 tool calls in this session run with tightened anomaly + taint thresholds, and any further block in that window is NOT overridable. CRITICAL-risk blocks (e.g. rm -rf /, DROP TABLE without WHERE, prod-deploy without ticket) are never overridable; this tool returns an error for them. Audit-logged.',
     inputSchema: z.object({
@@ -606,6 +648,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
 
   {
     name: 'shield.pause',
+    minRole: UserRole.OPERATOR,
     description:
       'Pause JAK Shield for a bounded window. The user explicitly accepts the risk; the gateway will suppress NON-CRITICAL blocks for the duration. CRITICAL rules (rm -rf /, DROP TABLE without WHERE, prod-deploy without ticket, payment without idempotency, offensive-cyber, capability-token replay) STILL fire even during pause. Max duration 60 min, default 15 min. Requires a written reason of at least 20 chars. Audit-logged at start, on each call during the window, and at end. When the pause ends (auto or manual), the next 10 calls in the session run under heightened scrutiny.',
     inputSchema: z.object({
@@ -665,6 +708,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
 
   {
     name: 'shield.resume',
+    minRole: UserRole.OPERATOR,
     description:
       'End an active pause early. Triggers heightened scrutiny on the session (next 10 calls run with tightened thresholds). Audit-logged.',
     inputSchema: z.object({
@@ -742,6 +786,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
 
   {
     name: 'shield.stand_down',
+    minRole: UserRole.OPERATOR,
     description:
       'End the heightened-scrutiny window early for this session. Use when the override is complete and you want normal thresholds restored before the call counter expires. Audit-logged.',
     inputSchema: z.object({ context: ContextSchema }),
@@ -878,6 +923,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.set_policy_mode',
+    minRole: UserRole.OPERATOR,
     description: 'Set the active risk policy mode. Modes tune detector sensitivity and the approval/block thresholds: general (balanced), procurement (tightened for tender/RFP review), regulated (HIPAA/GDPR/DPDP-style), strict (max sensitivity). Returns the resolved thresholds.',
     inputSchema: z.object({
       mode: z.enum(['general', 'procurement', 'regulated', 'strict']),
@@ -902,6 +948,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.set_sector',
+    minRole: UserRole.OPERATOR,
     description: 'Set the active sector preset for this tenant. A sector selects a base policy mode, tightens thresholds + sensitivity for the regulatory frame, and stamps every scan case with the sector\'s applicable compliance tags. Sectors: general (none), government (procurement/DPDP/GDPR), healthcare (HIPAA/GDPR/DPDP), education (FERPA/DPDP), finance (SOX/PCI-DSS/GDPR). Returns the resolved preset.',
     inputSchema: z.object({
       sector: z.enum(['general', 'government', 'healthcare', 'education', 'finance']),
@@ -941,6 +988,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.create_watchlist',
+    minRole: UserRole.OPERATOR,
     description: 'Add entries to a watchlist that detector packs consult. Lists: trustedVendors (whitelisted partners), blockedDomains (denylisted hosts), suspiciousPaymentAccounts (accounts flagged for scam/payment-fraud signals). Entries are lowercased (except payment accounts). Audit-logged.',
     inputSchema: z.object({
       list: z.enum(['trustedVendors', 'blockedDomains', 'suspiciousPaymentAccounts']),
@@ -966,6 +1014,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.review_case',
+    minRole: UserRole.OPERATOR,
     description: 'Open a human-review record for a previously-scanned RiskCase. Returns the case plus a review scaffold (id, status=pending) so a procurement officer / admin / legal can triage flagged tenders, emails, or code. The case signature is verified on intake to detect tampering.',
     inputSchema: z.object({
       risk_case: z.record(z.unknown()).describe('The full signed RiskCase returned by a shield.scan_* tool.'),
@@ -1071,6 +1120,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.set_security_level',
+    minRole: UserRole.OPERATOR,
     description:
       'Set the active security level. Levels harden the DECISION layer (the deterministic decide() pipeline), independent of policy mode (which tunes the SCAN layer). normal = no hardening; strict = HIGH/CRITICAL ALLOWs escalate to REQUIRES_APPROVAL; paranoid = DESTRUCTIVE hard-blocked, WRITE/EXTERNAL ALLOWs escalate to REQUIRES_APPROVAL; floodgate = every non-read-only path is hard-blocked (shell destructive, DB mutation, payment, prod deploy, credential export, mass email, external write, connector write, social publish, exfiltration). A reason of >=8 chars is REQUIRED to enter floodgate or to leave it. Critical rules are never disableable, pausable, or overridable. Audit-logged with a signed security_level.changed event (and floodgate.entered / floodgate.exited on boundary crossings).',
     inputSchema: z.object({
@@ -1101,6 +1151,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.close_floodgate',
+    minRole: UserRole.OPERATOR,
     description:
       'EMERGENCY: close the floodgate. Immediately hard-blocks every non-read-only execution path (shell destructive commands, database mutation, payment, production deploy, credential export, mass email, external write, connector write, social publish, exfiltration-like flows). Reads still pass. The lockdown PERSISTS across restarts (durable settings store) so a process bounce does not lift it. Critical rules remain non-disableable. Requires a reason (>=8 chars). Audit-logged with signed floodgate.entered.',
     inputSchema: z.object({
@@ -1130,6 +1181,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   },
   {
     name: 'shield.reopen_floodgate',
+    minRole: UserRole.TENANT_ADMIN,
     description:
       'ADMIN ONLY: reopen the floodgate and drop to a lower level (default paranoid; set target to normal/strict/paranoid). Requires a reason (>=8 chars) — reopening an emergency lockdown must be justified and is audit-logged with signed floodgate.exited. No-op (returns ok:false) if the floodgate is not currently closed. This is the ONLY way to lift a lockdown besides set_security_level.',
     inputSchema: z.object({
