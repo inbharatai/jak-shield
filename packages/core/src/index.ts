@@ -7,3 +7,4 @@ export * from './sign-decision.js';
 export * from './sign-approval-grant.js';
 export * from './sign-audit.js';
 export * from './credential-runtime.js';
+export * from './network-policy.js';

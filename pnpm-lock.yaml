@@ -331,6 +331,9 @@ importers:
       '@jak-shield/connectors-registry':
         specifier: workspace:*
         version: link:../registry
+      '@jak-shield/core':
+        specifier: workspace:*
+        version: link:../../core
       '@jak-shield/prompt-shield':
         specifier: workspace:*
         version: link:../../prompt-shield
@@ -460,6 +463,9 @@ importers:
       '@jak-shield/connectors-registry':
         specifier: workspace:*
         version: link:../registry
+      '@jak-shield/core':
+        specifier: workspace:*
+        version: link:../../core
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../../shared
@@ -594,6 +600,9 @@ importers:
       '@jak-shield/connectors-registry':
         specifier: workspace:*
         version: link:../registry
+      '@jak-shield/core':
+        specifier: workspace:*
+        version: link:../../core
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../../shared
