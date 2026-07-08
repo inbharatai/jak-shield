@@ -1,26 +1,44 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { evaluateAndMaybeExecute, makeContext } from '@jak-shield/mcp-server';
-import { decisionToJson } from '@jak-shield/core';
+import { decisionToJson, type ApprovalGrant } from '@jak-shield/core';
 import { detectInjectionV2, detectInjectionV2WithBooster, getProtectAiBooster, injectionBoosterEnabled, sanitizeToolOutput } from '@jak-shield/prompt-shield';
 import { detectPIIv2, detectPIIv2WithNer, detectPIIDeep, detectSecrets, getPresidioNerProvider, piiNerEnabled, redactPII } from '@jak-shield/dlp';
 import { evaluateRegulatoryHints } from '@jak-shield/policy-engine';
+import { resolveAuth } from '../middleware/auth.js';
 
 export const evaluateRoutes: FastifyPluginAsync = async (app) => {
   /**
    * POST /api/evaluate — full policy decision for a planned tool call.
-   * Body: { tool_name, args?, context?, execute? }
+   * Body: { tool_name, args?, context?, execute?, approval_grant? }
+   *
+   * Authenticated (P0-1): tenantId / userId / role are derived from `req.auth`,
+   * NOT the body — so a caller cannot self-assert TENANT_ADMIN. In local mode
+   * (`SHIELD_AUTH_OPTIONAL=1`) resolveAuth still attaches a default identity,
+   * preserving CLI/test/single-user-desktop behaviour.
+   *
+   * `approval_grant` (P0-3): a signed grant returned by POST /api/approvals/:id/decide
+   * when a human APPROVED the request. The engine verifies it and consumes it
+   * (single-use) before executing a REQUIRES_APPROVAL call.
    */
-  app.post('/', async (req) => {
+  app.post('/', { preHandler: resolveAuth }, async (req) => {
     const body = req.body as {
       tool_name: string;
       args?: Record<string, unknown>;
       context?: Partial<Parameters<typeof makeContext>[0]>;
       execute?: boolean;
+      approval_grant?: ApprovalGrant;
     };
-    const ctx = makeContext(body.context ?? {});
+    // Identity comes from auth, not the body. Body context may still supply
+    // agentId/sessionId/clientName/requestId — never tenantId/role/userId.
+    const ctx = makeContext({
+      ...body.context,
+      tenantId: req.auth!.tenantId,
+      userId: req.auth!.userId,
+      role: req.auth!.role,
+    });
     const { decision, result } = await evaluateAndMaybeExecute(
       { toolName: body.tool_name, args: body.args ?? {}, context: ctx },
-      { enableExecution: body.execute === true },
+      { enableExecution: body.execute === true, ...(body.approval_grant ? { approvalGrant: body.approval_grant } : {}) },
     );
     if (!body.execute) return { decision: decisionToJson(decision) };
     return { decision: decisionToJson(decision), result };

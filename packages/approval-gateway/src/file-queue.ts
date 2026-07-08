@@ -98,6 +98,7 @@ export class JsonFileApprovalQueue implements ApprovalQueue {
       status: ApprovalStatus.PENDING,
       requestedAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + ttl).toISOString(),
+      ...(input.argsHash !== undefined ? { argsHash: input.argsHash } : {}),
     };
     const shape = await this.read();
     await this.write(this.trim({ records: [...shape.records, record] }));
@@ -145,5 +146,23 @@ export class JsonFileApprovalQueue implements ApprovalQueue {
     });
     if (count > 0) await this.write({ records });
     return count;
+  }
+
+  async consume(id: string): Promise<ApprovalRecord> {
+    const shape = await this.read();
+    const idx = shape.records.findIndex((r) => r.id === id);
+    if (idx === -1) throw new Error(`Approval not found: ${id}`);
+    const existing = shape.records[idx]!;
+    if (existing.status !== ApprovalStatus.APPROVED) {
+      throw new Error(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
+    }
+    if (existing.consumedAt) {
+      throw new Error(`Approval ${id} already consumed at ${existing.consumedAt} — single-use grant replay rejected`);
+    }
+    const updated: ApprovalRecord = { ...existing, consumedAt: new Date().toISOString() };
+    const records = [...shape.records];
+    records[idx] = updated;
+    await this.write({ records });
+    return updated;
   }
 }

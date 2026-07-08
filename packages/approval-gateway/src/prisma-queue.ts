@@ -31,6 +31,7 @@ export class PrismaApprovalQueue implements ApprovalQueue {
         risk: input.risk,
         status: ApprovalStatus.PENDING,
         expiresAt,
+        ...(input.argsHash !== undefined ? { argsHash: input.argsHash } : {}),
       },
     });
     return toRecord(created);
@@ -70,6 +71,22 @@ export class PrismaApprovalQueue implements ApprovalQueue {
     });
     return result.count;
   }
+
+  async consume(id: string): Promise<ApprovalRecord> {
+    const existing = await this.prisma.approvalRequest.findUnique({ where: { id } });
+    if (!existing) throw new Error(`Approval not found: ${id}`);
+    if (existing.status !== ApprovalStatus.APPROVED) {
+      throw new Error(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
+    }
+    if (existing.consumedAt) {
+      throw new Error(`Approval ${id} already consumed at ${existing.consumedAt.toISOString()} — single-use grant replay rejected`);
+    }
+    const updated = await this.prisma.approvalRequest.update({
+      where: { id },
+      data: { consumedAt: new Date() },
+    });
+    return toRecord(updated);
+  }
 }
 
 function toRecord(row: {
@@ -84,6 +101,8 @@ function toRecord(row: {
   decidedAt: Date | null;
   decidedBy: string | null;
   expiresAt: Date | null;
+  argsHash: string | null;
+  consumedAt: Date | null;
 }): ApprovalRecord {
   return {
     id: row.id,
@@ -97,5 +116,7 @@ function toRecord(row: {
     decidedAt: row.decidedAt?.toISOString(),
     decidedBy: row.decidedBy ?? undefined,
     expiresAt: row.expiresAt?.toISOString(),
+    ...(row.argsHash !== null ? { argsHash: row.argsHash } : {}),
+    ...(row.consumedAt !== null ? { consumedAt: row.consumedAt.toISOString() } : {}),
   };
 }

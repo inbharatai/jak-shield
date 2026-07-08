@@ -11,6 +11,12 @@ export interface CreateApprovalInput {
   rule?: string;
   risk: RiskLevel;
   expiresInSeconds?: number;
+  /**
+   * hashArgs(originalArgs) — stored so a signed approval grant can later bind
+   * execution to the exact call a human approved. PII-free (truncated hash).
+   * Optional only for legacy callers; the decision pipeline always sets it.
+   */
+  argsHash?: string;
 }
 
 export interface DecideApprovalInput {
@@ -26,4 +32,11 @@ export interface ApprovalQueue {
   list(tenantId: string, status?: ApprovalStatus, limit?: number): Promise<ApprovalRecord[]>;
   decide(input: DecideApprovalInput): Promise<ApprovalRecord>;
   expireStale(): Promise<number>;
+  /**
+   * Mark an APPROVED request as consumed by a successful execution. Enforces
+   * single-use approval grants: a second execute attempt with the same
+   * approvalId is rejected because `consumedAt` is already set. Throws if the
+   * approval is missing or not in the APPROVED state.
+   */
+  consume(id: string): Promise<ApprovalRecord>;
 }

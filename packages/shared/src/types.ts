@@ -224,4 +224,8 @@ export interface ApprovalRecord {
   decidedAt?: string;
   decidedBy?: string;
   expiresAt?: string;
+  /** hashArgs(originalArgs) — set so a signed approval grant can bind to the exact approved call. PII-free. */
+  argsHash?: string;
+  /** ISO timestamp set when an approval grant is consumed to execute the call. Single-use enforcement. */
+  consumedAt?: string;
 }

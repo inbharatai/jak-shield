@@ -6,7 +6,7 @@ import { classify, isClassifierConfigured } from '@jak-shield/openai-classifier'
 import { getAuditLogger } from '@jak-shield/audit-log';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
 import { getConnectorTool, runConnectorWithSanitization } from '@jak-shield/connectors-registry';
-import { newRequestId, signDecision } from '@jak-shield/core';
+import { newRequestId, signDecision, hashArgs, verifyApprovalGrant, type ApprovalGrant } from '@jak-shield/core';
 import { scanAndRedactObject } from '@jak-shield/dlp';
 import { withTenantCredentials } from '@jak-shield/auth';
 import { getTenantContext } from './tenant-context.js';
@@ -32,6 +32,16 @@ export interface EvaluateOptions {
    * flag.
    */
   enableExecution?: boolean;
+  /**
+   * A signed approval grant authorizing execution of a call whose fresh decision
+   * is REQUIRES_APPROVAL. Issued by the approvals `/:id/decide` endpoint when a
+   * human APPROVES the request. The grant is verified (HMAC + tenant + tool +
+   * argsHash + expiry) and the approval is consumed (single-use) before the
+   * connector runs. Ignored for ALLOW/REDACT decisions (low-risk calls don't
+   * need approval). A presented-but-invalid grant causes a BLOCK — it does NOT
+   * silently re-enqueue.
+   */
+  approvalGrant?: ApprovalGrant;
 }
 
 const DEFAULT_TENANT_ID = process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
@@ -170,6 +180,44 @@ export async function evaluateAndMaybeExecute(
       return { decision: finalDecision };
     }
     case DecisionAction.REQUIRES_APPROVAL: {
+      // If the caller presented a signed approval grant, verify it and — if it
+      // binds to a live, unconsumed, same-tenant APPROVED request for this exact
+      // call — consume it and execute. This is the join between "human approved"
+      // and "the engine executes". A presented-but-invalid grant BLOCKS (it does
+      // NOT silently re-enqueue) so a caller can't brute-force or replay grants.
+      if (options.approvalGrant) {
+        const granted = await tryHonorApprovalGrant(req, finalDecision, options.approvalGrant, audit);
+        if (granted.outcome === 'execute') {
+          const executed = await executeConnector(req, finalDecision, redactedArgs, options);
+          // Re-sign as ALLOW so the returned decision is truthful: the call was
+          // grant-authorized and executed, not still pending approval. Without
+          // this, callers checking `action === REQUIRES_APPROVAL` would believe
+          // the call still needs approval even though it already ran.
+          return {
+            decision: signDecision({
+              ...executed.decision,
+              action: DecisionAction.ALLOW,
+              reason: 'approved via signed approval grant',
+              rule: 'approval-grant',
+            }),
+            result: executed.result,
+          };
+        }
+        if (granted.outcome === 'block') {
+          await audit.log({
+            tenantId: req.context.tenantId,
+            action: AuditAction.TOOL_CALL_BLOCKED,
+            severity: AuditSeverity.WARN,
+            resource: req.toolName,
+            details: { reason: granted.reason, rule: 'approval-grant', requestId: req.context.requestId, approvalId: options.approvalGrant.approvalId },
+          });
+          return { decision: signDecision({ ...finalDecision, action: DecisionAction.BLOCK, reason: granted.reason ?? 'approval grant rejected', rule: 'approval-grant' }) };
+        }
+        // tryHonorApprovalGrant only returns 'execute' or 'block' now — a
+        // presented grant is never silently dropped. This fall-through is
+        // unreachable but kept defensively; if reached, it enqueues normally.
+      }
+
       const queue = getApprovalQueue();
       const created = await queue.create({
         tenantId: req.context.tenantId,
@@ -180,6 +228,8 @@ export async function evaluateAndMaybeExecute(
         reason: finalDecision.reason,
         rule: finalDecision.rule,
         risk: finalDecision.risk,
+        // Bind future approval grants to the exact args of this request.
+        argsHash: hashArgs(req.args ?? {}),
       });
       await audit.log({
         tenantId: req.context.tenantId,
@@ -207,51 +257,157 @@ export async function evaluateAndMaybeExecute(
       if (options.enableExecution === false) {
         return { decision: finalDecision };
       }
-      const tool = getConnectorTool(req.toolName);
-      if (!tool) {
-        return {
-          decision: { ...finalDecision },
-          result: { success: false, error: `Tool '${req.toolName}' is not a registered connector. Use shield.evaluate_tool_call only.` },
-        };
-      }
-      const argsToUse = finalDecision.redactedArgs ?? req.args ?? {};
-      const requiredEnv = options.requiredCredentials ?? envFor(req.toolName);
-
-      const runner = async () => {
-        try {
-          tool.checkConfig?.();
-        } catch (err) {
-          await audit.log({
-            tenantId: req.context.tenantId,
-            action: AuditAction.CONNECTOR_AUTH_FAILURE,
-            severity: AuditSeverity.ERROR,
-            resource: req.toolName,
-            details: { message: (err as Error).message },
-          });
-          return { success: false, error: (err as Error).message };
-        }
-        return runConnectorWithSanitization(tool, argsToUse, req.context, finalDecision);
-      };
-
-      const result = requiredEnv.length > 0 && process.env.DATABASE_URL
-        ? await withTenantCredentials(req.context.tenantId, requiredEnv, runner)
-        : await runner();
-
-      await audit.log({
-        tenantId: req.context.tenantId,
-        userId: req.context.userId,
-        action: result.success ? AuditAction.TOOL_CALL_EXECUTED : AuditAction.TOOL_CALL_FAILED,
-        severity: result.success ? AuditSeverity.INFO : AuditSeverity.ERROR,
-        resource: req.toolName,
-        details: {
-          requestId: req.context.requestId,
-          injectionDetectedInOutput: result.injectionDetectedInOutput === true,
-          error: result.error,
-        },
-      });
-      return { decision: finalDecision, result };
+      return executeConnector(req, finalDecision, redactedArgs, options);
     }
   }
+}
+
+/**
+ * Verify a presented approval grant against the live approval queue. Returns:
+ *   - 'execute'   : grant valid + approval APPROVED + unconsumed + same tenant →
+ *                   the approval has been consumed (single-use); caller may run
+ *                   the connector.
+ *   - 'block'     : a grant was presented but is invalid/replay/mismatch → the
+ *                   call must be blocked, not re-enqueued.
+ *   - 'enqueue'   : grant verification failed only because the approval record
+ *                   is missing the `argsHash` legacy field; treat as if no
+ *                   grant was presented so the normal approval flow runs.
+ */
+async function tryHonorApprovalGrant(
+  req: ToolCallRequest,
+  decision: PolicyDecision,
+  grant: ApprovalGrant,
+  audit: ReturnType<typeof getAuditLogger>,
+): Promise<{ outcome: 'execute' | 'block' | 'enqueue'; reason?: string }> {
+  const v = verifyApprovalGrant(grant, {
+    toolName: req.toolName,
+    args: req.args ?? {},
+    tenantId: req.context.tenantId,
+  });
+  if (!v.ok) {
+    await audit.log({
+      tenantId: req.context.tenantId,
+      action: AuditAction.APPROVAL_GRANT_REJECTED,
+      severity: AuditSeverity.WARN,
+      resource: req.toolName,
+      details: { approvalId: grant.approvalId, reason: v.reason, requestId: req.context.requestId },
+    });
+    // A grant was PRESENTED but failed verification. Per the enforcement-chain
+    // design, any presented-but-invalid grant BLOCKS — it never silently
+    // re-enqueues. args_mismatch in particular means the caller submitted
+    // different args than the (validly signed) grant was minted for — a
+    // replay-for-different-args attack — and must be blocked, not re-queued.
+    return { outcome: 'block', reason: `approval grant rejected: ${v.reason}` };
+  }
+  const queue = getApprovalQueue();
+  const approval = await queue.get(grant.approvalId);
+  if (!approval) {
+    await audit.log({
+      tenantId: req.context.tenantId,
+      action: AuditAction.APPROVAL_GRANT_REJECTED,
+      severity: AuditSeverity.WARN,
+      resource: req.toolName,
+      details: { approvalId: grant.approvalId, reason: 'approval_not_found', requestId: req.context.requestId },
+    });
+    return { outcome: 'block', reason: 'approval grant rejected: approval_not_found' };
+  }
+  if (approval.tenantId !== req.context.tenantId) {
+    await audit.log({
+      tenantId: req.context.tenantId,
+      action: AuditAction.APPROVAL_GRANT_REJECTED,
+      severity: AuditSeverity.WARN,
+      resource: req.toolName,
+      details: { approvalId: grant.approvalId, reason: 'approval_tenant_mismatch', requestId: req.context.requestId },
+    });
+    return { outcome: 'block', reason: 'approval grant rejected: approval_tenant_mismatch' };
+  }
+  if (approval.status !== 'APPROVED') {
+    await audit.log({
+      tenantId: req.context.tenantId,
+      action: AuditAction.APPROVAL_GRANT_REJECTED,
+      severity: AuditSeverity.WARN,
+      resource: req.toolName,
+      details: { approvalId: grant.approvalId, reason: `approval_status_${approval.status}`, requestId: req.context.requestId },
+    });
+    return { outcome: 'block', reason: `approval grant rejected: approval is ${approval.status}, not APPROVED` };
+  }
+  if (approval.consumedAt) {
+    await audit.log({
+      tenantId: req.context.tenantId,
+      action: AuditAction.APPROVAL_GRANT_REJECTED,
+      severity: AuditSeverity.WARN,
+      resource: req.toolName,
+      details: { approvalId: grant.approvalId, reason: 'grant_already_consumed', requestId: req.context.requestId },
+    });
+    return { outcome: 'block', reason: 'approval grant rejected: grant_already_consumed (single-use replay)' };
+  }
+  // All checks passed — consume the grant (single-use) and authorize execution.
+  await queue.consume(grant.approvalId);
+  await audit.log({
+    tenantId: req.context.tenantId,
+    action: AuditAction.APPROVAL_GRANT_HONORED,
+    severity: AuditSeverity.WARN,
+    resource: req.toolName,
+    details: { approvalId: grant.approvalId, decisionId: decision.decisionId, requestId: req.context.requestId },
+  });
+  return { outcome: 'execute' };
+}
+
+/**
+ * Run the registered connector for an ALLOW/REDACT (or grant-unlocked) decision.
+ * Handles credential injection for hosted tenants and emits the
+ * TOOL_CALL_EXECUTED / TOOL_CALL_FAILED audit events.
+ */
+async function executeConnector(
+  req: ToolCallRequest,
+  finalDecision: PolicyDecision,
+  redactedArgs: Record<string, unknown>,
+  options: EvaluateOptions,
+): Promise<{ decision: PolicyDecision; result?: ToolExecutionResult }> {
+  const audit = getAuditLogger();
+  const tool = getConnectorTool(req.toolName);
+  if (!tool) {
+    return {
+      decision: { ...finalDecision },
+      result: { success: false, error: `Tool '${req.toolName}' is not a registered connector. Use shield.evaluate_tool_call only.` },
+    };
+  }
+  const argsToUse = finalDecision.redactedArgs ?? req.args ?? {};
+  const requiredEnv = options.requiredCredentials ?? envFor(req.toolName);
+
+  const runner = async () => {
+    try {
+      tool.checkConfig?.();
+    } catch (err) {
+      await audit.log({
+        tenantId: req.context.tenantId,
+        action: AuditAction.CONNECTOR_AUTH_FAILURE,
+        severity: AuditSeverity.ERROR,
+        resource: req.toolName,
+        details: { message: (err as Error).message },
+      });
+      return { success: false, error: (err as Error).message };
+    }
+    return runConnectorWithSanitization(tool, argsToUse, req.context, finalDecision);
+  };
+
+  const result = requiredEnv.length > 0 && process.env.DATABASE_URL
+    ? await withTenantCredentials(req.context.tenantId, requiredEnv, runner)
+    : await runner();
+
+  await audit.log({
+    tenantId: req.context.tenantId,
+    userId: req.context.userId,
+    action: result.success ? AuditAction.TOOL_CALL_EXECUTED : AuditAction.TOOL_CALL_FAILED,
+    severity: result.success ? AuditSeverity.INFO : AuditSeverity.ERROR,
+    resource: req.toolName,
+    details: {
+      requestId: req.context.requestId,
+      injectionDetectedInOutput: result.injectionDetectedInOutput === true,
+      error: result.error,
+    },
+  });
+  return { decision: finalDecision, result };
 }
 
 function severityFor(action: DecisionAction): AuditSeverity {

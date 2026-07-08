@@ -15,12 +15,12 @@ import type { Evidence, PolicyDecision } from '@jak-shield/shared';
 
 const DEV_DEFAULT = 'dev-decision-hmac';
 
-function currentSecret(): Buffer {
+export function currentSecret(): Buffer {
   const env = process.env.JAK_SHIELD_DECISION_HMAC ?? process.env.JAK_SHIELD_JWT_SECRET ?? DEV_DEFAULT;
   return Buffer.from(env, 'utf8');
 }
 
-function previousSecret(): Buffer | null {
+export function previousSecret(): Buffer | null {
   const env = process.env.JAK_SHIELD_DECISION_HMAC_PREVIOUS;
   return env ? Buffer.from(env, 'utf8') : null;
 }

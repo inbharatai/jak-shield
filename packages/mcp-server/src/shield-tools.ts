@@ -26,7 +26,7 @@ import { detectSecrets } from '@jak-shield/dlp';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
 import { getAuditLogger } from '@jak-shield/audit-log';
 import { listConnectorTools } from '@jak-shield/connectors-registry';
-import { decisionToJson, verifyDecisionSignature, verifyRiskCaseSignature, newId } from '@jak-shield/core';
+import { decisionToJson, verifyDecisionSignature, verifyRiskCaseSignature, newId, type ApprovalGrant } from '@jak-shield/core';
 import {
   scan,
   getWatchlists,
@@ -106,6 +106,22 @@ function artifactFrom(raw: { kind: ArtifactKind; content?: string; url?: string;
   return { kind: raw.kind, content: raw.content, url: raw.url, name: raw.name, mimeType: raw.mimeType, sizeBytes: raw.sizeBytes, contentRefId: raw.contentRefId };
 }
 
+/**
+ * Zod shape for a signed approval grant (P0-3). The engine verifies the HMAC
+ * signature + tenant/tool/argsHash/expiry against the live approval queue, so a
+ * caller cannot forge or replay a grant. All fields are required strings.
+ */
+const ApprovalGrantSchema = z.object({
+  approvalId: z.string(),
+  toolName: z.string(),
+  argsHash: z.string(),
+  tenantId: z.string(),
+  decisionId: z.string().optional(),
+  expiresAt: z.string(),
+  nonce: z.string(),
+  signature: z.string(),
+});
+
 export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   {
     name: 'shield.evaluate_tool_call',
@@ -129,11 +145,23 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
       tool_name: z.string(),
       args: z.record(z.unknown()).default({}),
       context: ContextSchema,
+      approval_grant: ApprovalGrantSchema.optional().describe(
+        'Signed grant returned by the approvals decide endpoint when a human APPROVED a REQUIRES_APPROVAL call. ' +
+        'Authorizes single-use execution of the exact approved call.',
+      ),
     }),
     async handler(input) {
-      const { tool_name, args, context } = input as { tool_name: string; args: Record<string, unknown>; context?: Record<string, string> };
+      const { tool_name, args, context, approval_grant } = input as {
+        tool_name: string;
+        args: Record<string, unknown>;
+        context?: Record<string, string>;
+        approval_grant?: ApprovalGrant;
+      };
       const ctx = makeContext(ctxFrom(context));
-      const { decision, result } = await evaluateAndMaybeExecute({ toolName: tool_name, args: args ?? {}, context: ctx }, {});
+      const { decision, result } = await evaluateAndMaybeExecute(
+        { toolName: tool_name, args: args ?? {}, context: ctx },
+        { ...(approval_grant ? { approvalGrant: approval_grant } : {}) },
+      );
       return { decision: decisionToJson(decision), result };
     },
   },

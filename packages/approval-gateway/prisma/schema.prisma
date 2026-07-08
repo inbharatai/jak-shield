@@ -81,6 +81,10 @@ model ApprovalRequest {
   decidedNote  String?
   expiresAt    DateTime?
   requestedAt  DateTime  @default(now())
+  /// hashArgs(originalArgs) — binds a signed approval grant to the exact approved call. PII-free.
+  argsHash     String?
+  /// Set when an approval grant is consumed to execute the call. Single-use enforcement.
+  consumedAt   DateTime?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)

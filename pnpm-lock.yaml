@@ -823,6 +823,9 @@ importers:
       '@jak-shield/audit-log':
         specifier: workspace:*
         version: link:../packages/audit-log
+      '@jak-shield/auth':
+        specifier: workspace:*
+        version: link:../packages/auth
       '@jak-shield/connectors-bundle':
         specifier: workspace:*
         version: link:../packages/connectors/bundle

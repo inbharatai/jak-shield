@@ -22,6 +22,7 @@ export class InMemoryApprovalQueue implements ApprovalQueue {
       status: ApprovalStatus.PENDING,
       requestedAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + ttl).toISOString(),
+      ...(input.argsHash !== undefined ? { argsHash: input.argsHash } : {}),
     };
     this.store.set(id, record);
     return record;
@@ -60,5 +61,19 @@ export class InMemoryApprovalQueue implements ApprovalQueue {
       }
     }
     return count;
+  }
+
+  async consume(id: string): Promise<ApprovalRecord> {
+    const existing = this.store.get(id);
+    if (!existing) throw new Error(`Approval not found: ${id}`);
+    if (existing.status !== ApprovalStatus.APPROVED) {
+      throw new Error(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
+    }
+    if (existing.consumedAt) {
+      throw new Error(`Approval ${id} already consumed at ${existing.consumedAt} — single-use grant replay rejected`);
+    }
+    const updated: ApprovalRecord = { ...existing, consumedAt: new Date().toISOString() };
+    this.store.set(id, updated);
+    return updated;
   }
 }

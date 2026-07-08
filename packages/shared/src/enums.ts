@@ -65,6 +65,10 @@ export enum AuditAction {
   APPROVAL_GRANTED = 'APPROVAL_GRANTED',
   APPROVAL_REJECTED = 'APPROVAL_REJECTED',
   APPROVAL_EXPIRED = 'APPROVAL_EXPIRED',
+  /** A signed approval grant authorized execution of a previously REQUIRES_APPROVAL call. */
+  APPROVAL_GRANT_HONORED = 'APPROVAL_GRANT_HONORED',
+  /** A presented approval grant was rejected (bad signature / expired / replay / tenant mismatch / not APPROVED). */
+  APPROVAL_GRANT_REJECTED = 'APPROVAL_GRANT_REJECTED',
   PII_DETECTED = 'PII_DETECTED',
   PII_REDACTED = 'PII_REDACTED',
   INJECTION_DETECTED = 'INJECTION_DETECTED',

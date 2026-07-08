@@ -16,6 +16,7 @@
     "@jak-shield/risk-detectors": "workspace:*",
     "@jak-shield/audit-log": "workspace:*",
     "@jak-shield/approval-gateway": "workspace:*",
+    "@jak-shield/auth": "workspace:*",
     "@jak-shield/mcp-server": "workspace:*",
     "@jak-shield/connectors-bundle": "workspace:*",
     "@jak-shield/connectors-registry": "workspace:*",
