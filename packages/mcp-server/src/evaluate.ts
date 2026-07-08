@@ -1,7 +1,7 @@
 import { AuditAction, AuditSeverity, DecisionAction, RiskLevel, UserRole } from '@jak-shield/shared';
 import type { PolicyDecision, ToolCallContext, ToolCallRequest, ToolExecutionResult } from '@jak-shield/shared';
 import { decide } from '@jak-shield/policy-engine';
-import { getLocalAiBooster, applyLocalAiAdvice } from '@jak-shield/policy-engine';
+import { getLocalAiBooster, applyLocalAiAdvice, verifyCapability } from '@jak-shield/policy-engine';
 import { classify, isClassifierConfigured } from '@jak-shield/openai-classifier';
 import { getAuditLogger } from '@jak-shield/audit-log';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
@@ -42,6 +42,16 @@ export interface EvaluateOptions {
    * silently re-enqueue.
    */
   approvalGrant?: ApprovalGrant;
+  /**
+   * A signed override token returned by `shield.override_block` when a human
+   * accepted the risk on an overridable BLOCK. The engine verifies it (HMAC +
+   * tenant + `override:<rule>` + argsHash + expiry) and burns it (single-use)
+   * before lifting the block and executing. A presented-but-invalid token does
+   * NOT lift the block — the block stands and the rejection is audited. Ignored
+   * for non-BLOCK decisions. The token is rule- and args-scoped, so it cannot
+   * lift a block for a different rule or different call args.
+   */
+  overrideToken?: string;
 }
 
 const DEFAULT_TENANT_ID = process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
@@ -170,6 +180,47 @@ export async function evaluateAndMaybeExecute(
 
   switch (finalDecision.action) {
     case DecisionAction.BLOCK: {
+      // P0-4: if the caller presented a signed override token from
+      // `shield.override_block`, verify it and — if it binds to this exact
+      // (tenant, rule, args) — burn it (single-use) and lift the block. The
+      // scrutiny window was already opened by acceptOverride at override time,
+      // so the next calls run tightened. A presented-but-invalid token does NOT
+      // lift the block; the block stands and the rejection is audited.
+      if (options.overrideToken) {
+        const v = verifyCapability(options.overrideToken, {
+          tenantId: req.context.tenantId,
+          toolName: `override:${finalDecision.rule ?? 'unknown'}`,
+          args: req.args ?? {},
+        });
+        if (v.ok) {
+          await audit.log({
+            tenantId: req.context.tenantId,
+            action: AuditAction.OVERRIDE_TOKEN_HONORED,
+            severity: AuditSeverity.WARN,
+            resource: req.toolName,
+            details: { rule: finalDecision.rule, requestId: req.context.requestId, jti: v.claims?.jti },
+          });
+          const executed = await executeConnector(req, finalDecision, redactedArgs, options);
+          // Re-sign as ALLOW so the returned decision is truthful: the block was
+          // override-lifted and the call executed under heightened scrutiny.
+          return {
+            decision: signDecision({
+              ...executed.decision,
+              action: DecisionAction.ALLOW,
+              reason: 'block override accepted — running under heightened scrutiny',
+              rule: finalDecision.rule,
+            }),
+            result: executed.result,
+          };
+        }
+        await audit.log({
+          tenantId: req.context.tenantId,
+          action: AuditAction.OVERRIDE_TOKEN_REJECTED,
+          severity: AuditSeverity.WARN,
+          resource: req.toolName,
+          details: { reason: v.reason, rule: finalDecision.rule, requestId: req.context.requestId },
+        });
+      }
       await audit.log({
         tenantId: req.context.tenantId,
         action: AuditAction.TOOL_CALL_BLOCKED,

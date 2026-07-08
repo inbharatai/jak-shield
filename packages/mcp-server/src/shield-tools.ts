@@ -149,18 +149,26 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         'Signed grant returned by the approvals decide endpoint when a human APPROVED a REQUIRES_APPROVAL call. ' +
         'Authorizes single-use execution of the exact approved call.',
       ),
+      override_token: z.string().optional().describe(
+        'Signed override token returned by shield.override_block when a human accepted the risk on an overridable BLOCK. ' +
+        'Single-use: verified against this exact (tenant, rule, args) and burned on success.',
+      ),
     }),
     async handler(input) {
-      const { tool_name, args, context, approval_grant } = input as {
+      const { tool_name, args, context, approval_grant, override_token } = input as {
         tool_name: string;
         args: Record<string, unknown>;
         context?: Record<string, string>;
         approval_grant?: ApprovalGrant;
+        override_token?: string;
       };
       const ctx = makeContext(ctxFrom(context));
       const { decision, result } = await evaluateAndMaybeExecute(
         { toolName: tool_name, args: args ?? {}, context: ctx },
-        { ...(approval_grant ? { approvalGrant: approval_grant } : {}) },
+        {
+          ...(approval_grant ? { approvalGrant: approval_grant } : {}),
+          ...(override_token ? { overrideToken: override_token } : {}),
+        },
       );
       return { decision: decisionToJson(decision), result };
     },
@@ -497,6 +505,10 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
       blocked_decision: z.record(z.unknown()).describe('The full PolicyDecision the BLOCK tool returned, including its signature and override field. Tampering will fail signature verification.'),
       human_reason: z.string().min(8).describe('Why the human is overriding. Required, at least 8 characters. Logged verbatim.'),
       accepted_by: z.string().describe('User id of the human accepting the risk. Logged.'),
+      args: z.record(z.unknown()).default({}).describe(
+        'The original call args of the blocked tool call. The override token binds to hashArgs(args) so it can only lift ' +
+        'a later block for the EXACT same call. Required for the token to be consumable on the re-call.',
+      ),
       context: ContextSchema,
     }),
     async handler(input) {
@@ -504,6 +516,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         blocked_decision: PolicyDecision;
         human_reason: string;
         accepted_by: string;
+        args: Record<string, unknown>;
         context?: Record<string, string>;
       };
       const ctx = makeContext(ctxFrom(i.context));
@@ -514,6 +527,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         sessionId,
         humanReason: i.human_reason,
         acceptedBy: i.accepted_by,
+        args: i.args ?? {},
       });
 
       // Audit every override attempt — accepted or rejected.

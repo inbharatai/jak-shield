@@ -69,6 +69,10 @@ export enum AuditAction {
   APPROVAL_GRANT_HONORED = 'APPROVAL_GRANT_HONORED',
   /** A presented approval grant was rejected (bad signature / expired / replay / tenant mismatch / not APPROVED). */
   APPROVAL_GRANT_REJECTED = 'APPROVAL_GRANT_REJECTED',
+  /** A signed override token authorized execution of a previously BLOCKed call (single-use, burned). */
+  OVERRIDE_TOKEN_HONORED = 'OVERRIDE_TOKEN_HONORED',
+  /** A presented override token was rejected (bad signature / expired / replay / rule or args mismatch). */
+  OVERRIDE_TOKEN_REJECTED = 'OVERRIDE_TOKEN_REJECTED',
   PII_DETECTED = 'PII_DETECTED',
   PII_REDACTED = 'PII_REDACTED',
   INJECTION_DETECTED = 'INJECTION_DETECTED',

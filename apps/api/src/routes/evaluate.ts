@@ -9,7 +9,7 @@ import { resolveAuth } from '../middleware/auth.js';
 export const evaluateRoutes: FastifyPluginAsync = async (app) => {
   /**
    * POST /api/evaluate — full policy decision for a planned tool call.
-   * Body: { tool_name, args?, context?, execute?, approval_grant? }
+   * Body: { tool_name, args?, context?, execute?, approval_grant?, override_token? }
    *
    * Authenticated (P0-1): tenantId / userId / role are derived from `req.auth`,
    * NOT the body — so a caller cannot self-assert TENANT_ADMIN. In local mode
@@ -19,6 +19,11 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
    * `approval_grant` (P0-3): a signed grant returned by POST /api/approvals/:id/decide
    * when a human APPROVED the request. The engine verifies it and consumes it
    * (single-use) before executing a REQUIRES_APPROVAL call.
+   *
+   * `override_token` (P0-4): a signed token returned by shield.override_block
+   * when a human accepted the risk on an overridable BLOCK. The engine verifies
+   * it against this exact (tenant, rule, args) and burns it (single-use) before
+   * lifting the block and executing under heightened scrutiny.
    */
   app.post('/', { preHandler: resolveAuth }, async (req) => {
     const body = req.body as {
@@ -27,6 +32,7 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
       context?: Partial<Parameters<typeof makeContext>[0]>;
       execute?: boolean;
       approval_grant?: ApprovalGrant;
+      override_token?: string;
     };
     // Identity comes from auth, not the body. Body context may still supply
     // agentId/sessionId/clientName/requestId — never tenantId/role/userId.
@@ -38,7 +44,11 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
     });
     const { decision, result } = await evaluateAndMaybeExecute(
       { toolName: body.tool_name, args: body.args ?? {}, context: ctx },
-      { enableExecution: body.execute === true, ...(body.approval_grant ? { approvalGrant: body.approval_grant } : {}) },
+      {
+        enableExecution: body.execute === true,
+        ...(body.approval_grant ? { approvalGrant: body.approval_grant } : {}),
+        ...(body.override_token ? { overrideToken: body.override_token } : {}),
+      },
     );
     if (!body.execute) return { decision: decisionToJson(decision) };
     return { decision: decisionToJson(decision), result };

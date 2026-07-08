@@ -15,13 +15,18 @@
  *
  * Returns a single-use capability token that the caller passes to the next
  * call to bypass the same rule. The token is bound to:
- *   - the original block id
- *   - the rule name
- *   - the session id
+ *   - the tenant id
+ *   - the rule name (`override:<rule>`)
+ *   - the EXACT call args the human is overriding (`hashArgs(args)`)
  *   - a 60-second (default) TTL
  *
- * If any of those don't match on the re-call, the token is rejected and the
- * block stands.
+ * Binding to the call args (not a per-call-random block id) is what makes the
+ * token consumable: the re-call with the same args produces a fresh BLOCK whose
+ * {tenant, rule, args} matches the token, so `verifyCapability` accepts it and
+ * burns it (single-use). A token minted for call X cannot lift a block for call
+ * Y (args mismatch) or a different rule (tool mismatch). Callers MUST pass the
+ * original call `args` so the binding is stable; without them the token falls
+ * back to the legacy block-id binding, which is not consumable on a re-call.
  */
 
 import { verifyDecisionSignature } from '@jak-shield/core';
@@ -41,6 +46,14 @@ export interface AcceptOverrideInput {
   humanReason: string;
   /** User id of the human who clicked "Accept." Required for audit. */
   acceptedBy: string;
+  /**
+   * The original call args the human is overriding. The override token binds to
+   * `hashArgs(args)` so it can be verified (and burned, single-use) on the
+   * re-call with the same args. Pass the exact args of the blocked call. When
+   * omitted, the token falls back to the legacy block-id binding (NOT consumable
+   * on a re-call — kept only for backward compatibility).
+   */
+  args?: Record<string, unknown>;
   /** Override TTL seconds. Defaults to the offer's ttlSeconds or 60. */
   ttlSeconds?: number;
 }
@@ -124,15 +137,14 @@ export function acceptOverride(input: AcceptOverrideInput): AcceptOverrideOutcom
   const ttlSeconds = input.ttlSeconds ?? d.override.ttlSeconds ?? 60;
   const expiresAt = Date.now() + ttlSeconds * 1000;
 
-  // Mint a single-use capability token bound to this exact (tenant, rule,
-  // blockId) tuple. The MCP server's next-call check looks for this. Token
-  // is created via the existing JWT-shaped capability minter; the `tn`
-  // (tool-name) slot carries the rule scope and `ah` carries the blockId
-  // instead of an args hash.
+  // Mint a single-use capability token bound to (tenant, rule, call-args). The
+  // execution path verifies it on the re-call with the same args + rule and
+  // burns it (single-use). Binding to call args (stable) rather than the
+  // per-call-random blockId is what makes the token actually consumable.
   const overrideToken = issueCapability({
     tenantId,
     toolName: `override:${d.override.scopedToRule ?? d.rule ?? 'unknown'}`,
-    args: d.override.blockId,
+    args: input.args ?? d.override.blockId,
     ttlSeconds,
   });
 
