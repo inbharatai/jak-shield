@@ -1,6 +1,6 @@
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
-import { ConnectorNotConfiguredError } from '@jak-shield/core';
+import { ConnectorNotConfiguredError, getConnectorCredential } from '@jak-shield/core';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
 interface TwilioCfg {
@@ -10,9 +10,10 @@ interface TwilioCfg {
 }
 
 function cfg(): TwilioCfg {
-  const sid = process.env.TWILIO_ACCOUNT_SID ?? '';
-  const authToken = process.env.TWILIO_AUTH_TOKEN ?? '';
-  const from = process.env.TWILIO_FROM_NUMBER ?? '';
+  // P0-8: per-tenant credential runtime (async-scoped); falls back to process.env.
+  const sid = getConnectorCredential('TWILIO_ACCOUNT_SID') ?? '';
+  const authToken = getConnectorCredential('TWILIO_AUTH_TOKEN') ?? '';
+  const from = getConnectorCredential('TWILIO_FROM_NUMBER') ?? '';
   const missing: string[] = [];
   if (!sid) missing.push('TWILIO_ACCOUNT_SID');
   if (!authToken) missing.push('TWILIO_AUTH_TOKEN');

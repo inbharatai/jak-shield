@@ -60,12 +60,15 @@ function describeRiskClass(c: ToolRiskClass): string {
  * on every decide() exit path. `normal` → no-op.
  */
 export function applySecurityLevelGate(decision: PolicyDecision, req: ToolCallRequest): SecurityGateResult {
-  const level = getSecurityLevel();
+  // P0-7: resolve the level per-tenant so one tenant's floodgate/lockdown does
+  // not affect another. Base tenants + tenants without an override inherit the
+  // base posture (unchanged for local / single-tenant mode).
+  const tenantId = req.context.tenantId;
+  const level = getSecurityLevel(tenantId);
   if (level === 'normal') return { decision, floodgateBlocked: false };
 
-  const cfg: SecurityLevelConfig = getSecurityLevelConfig();
+  const cfg: SecurityLevelConfig = getSecurityLevelConfig(tenantId);
   const riskClass = classifyToolRisk(req.toolName);
-  const tenantId = req.context.tenantId;
 
   // FLOODGATE: every non-read-only path is closed. Flip ALLOW / REDACT /
   // REWRITE / REQUIRES_APPROVAL on non-reads to a hard BLOCK. Reads pass.

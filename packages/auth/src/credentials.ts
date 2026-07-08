@@ -1,4 +1,4 @@
-import { encryptString, decryptString, isFieldEncryptionEnabled } from '@jak-shield/core';
+import { encryptString, decryptString, isFieldEncryptionEnabled, withCredentialScope } from '@jak-shield/core';
 import { getPrisma } from '@jak-shield/approval-gateway';
 
 /**
@@ -56,23 +56,22 @@ export async function deleteCredential(tenantId: string, name: string): Promise<
 }
 
 /**
- * Materialize tenant credentials into process.env BEFORE running a connector.
- * Restores the previous values when the returned dispose() is called.
+ * Run `fn` with the tenant's connector credentials resolved into an async-
+ * scoped credential runtime. Connectors inside `fn` read their secrets via
+ * `getConnectorCredential(name)` (from `@jak-shield/core`), which returns the
+ * scoped value for this tenant — falling back to `process.env[name]` for names
+ * the tenant has not stored (local / CLI mode).
+ *
+ * P0-8: this replaces the old process.env mutation, which was unsafe under
+ * concurrency (two tenants sharing one `process.env` would cross-leak
+ * secrets). The AsyncLocalStorage scope is per async chain, so concurrent
+ * tenants are isolated.
  */
 export async function withTenantCredentials<T>(tenantId: string, names: string[], fn: () => Promise<T>): Promise<T> {
-  const previous = new Map<string, string | undefined>();
+  const creds = new Map<string, string>();
   for (const name of names) {
     const val = await getCredential(tenantId, name);
-    if (val == null) continue;
-    previous.set(name, process.env[name]);
-    process.env[name] = val;
+    if (val != null) creds.set(name, val);
   }
-  try {
-    return await fn();
-  } finally {
-    for (const [name, prev] of previous.entries()) {
-      if (prev === undefined) delete process.env[name];
-      else process.env[name] = prev;
-    }
-  }
+  return withCredentialScope(creds, fn);
 }

@@ -33,8 +33,10 @@ import { getAuditLogger } from '@jak-shield/audit-log';
 export const floodgateRoutes: FastifyPluginAsync = async (app) => {
   app.get('/status', async (req) => {
     const tenantId = req.auth?.tenantId ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
-    const status = getFloodgateStatus();
-    const verify = verifyFloodgateAuditTrail();
+    // P0-7: read the per-tenant posture (override else inherited base) so a
+    // tenant that closed ITS floodgate sees ITS lock status, not the base's.
+    const status = getFloodgateStatus(tenantId);
+    const verify = verifyFloodgateAuditTrail(tenantId);
     return {
       level: status.level,
       locked: status.locked,
@@ -44,8 +46,8 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
       changed_by: status.changedBy,
       tenant_id: tenantId,
       blocked_call_count: status.blockedCallCount,
-      recent_blocked_calls: getRecentBlockedCalls(),
-      audit_trail: getFloodgateAuditTrail(),
+      recent_blocked_calls: getRecentBlockedCalls(tenantId),
+      audit_trail: getFloodgateAuditTrail(tenantId),
       audit_signature_valid: verify.invalid === 0,
       audit_invalid_signatures: verify.invalid,
       available_levels: SECURITY_LEVELS,
@@ -145,14 +147,16 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get('/blocked', async () => {
-    return { blocked_calls: getRecentBlockedCalls(), count: getFloodgateStatus().blockedCallCount };
+  app.get('/blocked', async (req) => {
+    const tenantId = req.auth?.tenantId ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+    return { blocked_calls: getRecentBlockedCalls(tenantId), count: getFloodgateStatus(tenantId).blockedCallCount };
   });
 
-  app.get('/audit', async () => {
-    const verify = verifyFloodgateAuditTrail();
+  app.get('/audit', async (req) => {
+    const tenantId = req.auth?.tenantId ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+    const verify = verifyFloodgateAuditTrail(tenantId);
     return {
-      audit_trail: getFloodgateAuditTrail(),
+      audit_trail: getFloodgateAuditTrail(tenantId),
       signature_valid: verify.invalid === 0,
       invalid_signatures: verify.invalid,
       total: verify.total,

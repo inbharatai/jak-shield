@@ -1,16 +1,22 @@
 import { Pool } from 'pg';
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
-import { ConnectorNotConfiguredError } from '@jak-shield/core';
+import { ConnectorNotConfiguredError, getConnectorCredential } from '@jak-shield/core';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
-let pool: Pool | null = null;
+// P0-8: pools are cached per connection string so concurrent tenants — each
+// resolving their own PG_QUERY_URL via the async-scoped credential runtime —
+// do not share (or reuse) each other's connections. DATABASE_URL is the app's
+// own Prisma DB and stays a process.env fallback (not a tenant secret).
+const pools = new Map<string, Pool>();
 function getPool(): Pool {
-  if (pool) return pool;
-  const url = process.env.PG_QUERY_URL ?? process.env.DATABASE_URL;
+  const url = getConnectorCredential('PG_QUERY_URL') ?? process.env.DATABASE_URL;
   if (!url) throw new ConnectorNotConfiguredError('postgres', ['PG_QUERY_URL or DATABASE_URL']);
-  pool = new Pool({ connectionString: url, max: 5 });
-  return pool;
+  const existing = pools.get(url);
+  if (existing) return existing;
+  const p = new Pool({ connectionString: url, max: 5 });
+  pools.set(url, p);
+  return p;
 }
 
 const queryTool: ConnectorTool = {

@@ -1,6 +1,6 @@
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
-import { ConnectorNotConfiguredError } from '@jak-shield/core';
+import { ConnectorNotConfiguredError, getConnectorCredential } from '@jak-shield/core';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -13,10 +13,11 @@ interface GDriveConfig {
 }
 
 function getConfig(): GDriveConfig {
+  // P0-8: per-tenant credential runtime (async-scoped); falls back to process.env.
   const cfg = {
-    clientId: process.env.GMAIL_CLIENT_ID ?? '',
-    clientSecret: process.env.GMAIL_CLIENT_SECRET ?? '',
-    refreshToken: process.env.GDRIVE_REFRESH_TOKEN ?? process.env.GMAIL_REFRESH_TOKEN ?? '',
+    clientId: getConnectorCredential('GMAIL_CLIENT_ID') ?? '',
+    clientSecret: getConnectorCredential('GMAIL_CLIENT_SECRET') ?? '',
+    refreshToken: getConnectorCredential('GDRIVE_REFRESH_TOKEN') ?? getConnectorCredential('GMAIL_REFRESH_TOKEN') ?? '',
   };
   const missing: string[] = [];
   if (!cfg.clientId) missing.push('GMAIL_CLIENT_ID');

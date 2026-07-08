@@ -1,6 +1,6 @@
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
-import { ConnectorNotConfiguredError } from '@jak-shield/core';
+import { ConnectorNotConfiguredError, getConnectorCredential } from '@jak-shield/core';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
 interface SupabaseConfig {
@@ -9,8 +9,9 @@ interface SupabaseConfig {
 }
 
 function getConfig(): SupabaseConfig {
-  const url = process.env.SUPABASE_URL ?? '';
-  const serviceKey = process.env.SUPABASE_SERVICE_KEY ?? '';
+  // P0-8: per-tenant credential runtime (async-scoped); falls back to process.env.
+  const url = getConnectorCredential('SUPABASE_URL') ?? '';
+  const serviceKey = getConnectorCredential('SUPABASE_SERVICE_KEY') ?? '';
   const missing: string[] = [];
   if (!url) missing.push('SUPABASE_URL');
   if (!serviceKey) missing.push('SUPABASE_SERVICE_KEY');

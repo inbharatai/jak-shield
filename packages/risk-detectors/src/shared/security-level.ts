@@ -34,7 +34,7 @@
 import { AuditAction, AuditSeverity, ToolRiskClass } from '@jak-shield/shared';
 import { newAuditId, signAuditEvent, verifyAuditEventSignature, type AuditEventCanonical } from '@jak-shield/core';
 import type { SecurityLevel, FloodgateStatus } from './types.js';
-import { getCurrentSecurityLevel, setCurrentSecurityLevel } from './store.js';
+import { getCurrentSecurityLevel, setCurrentSecurityLevel, saveTenantSecurityLevel } from './store.js';
 
 export const SECURITY_LEVELS: SecurityLevel[] = ['normal', 'strict', 'paranoid', 'floodgate'];
 
@@ -142,6 +142,59 @@ const initialState: SecurityLevelState = {
 
 let state: SecurityLevelState = { ...initialState, recentBlocked: [], auditTrail: [] };
 
+/**
+ * P0-7: per-tenant security-level override layer.
+ *
+ * The base tenants — `undefined`, `'default'` (the durable-settings store's
+ * base key), and `'local'` (the local / single-tenant deployment's tenant id,
+ * used by makeContext + the API auth fallback + desktop) — all share the
+ * process-global `state` singleton + the `getCurrentSecurityLevel()` cache
+ * that `loadSettings()` hydrates from the durable sink. This keeps local /
+ * single-tenant mode byte-identical (the level survives restart, the existing
+ * tests pass unchanged).
+ *
+ * Any OTHER tenant id (a real multi-tenant HTTP client's tenant) gets its own
+ * `{ level, state }` override. A per-tenant override is isolated: tenant A
+ * closing its floodgate does NOT lock tenant B. A tenant without an override
+ * inherits the base posture (level + metadata + counters + audit trail), so
+ * the platform default still applies unless a tenant explicitly overrides it.
+ *
+ * The decide() hot path threads `req.context.tenantId` through
+ * `applySecurityLevelGate` → `getSecurityLevel(tenantId)`, so each tenant's
+ * decision uses its own (override or inherited) level.
+ */
+interface TenantOverride {
+  level: SecurityLevel;
+  state: SecurityLevelState;
+}
+const overrides = new Map<string, TenantOverride>();
+
+const BASE_TENANT = 'default';
+
+/** Is `tenantId` one of the base/local pseudo-tenants that share the global state? */
+function isBaseTenant(tenantId?: string): boolean {
+  return tenantId === undefined || tenantId === BASE_TENANT || tenantId === 'local';
+}
+
+function freshState(): SecurityLevelState {
+  return { ...initialState, recentBlocked: [], auditTrail: [] };
+}
+
+/**
+ * Resolve the effective level + state + source-tenant for a read. Tenants
+ * without an override inherit the base level + base state. `source` is the
+ * tenant whose state counters/audit trail a `recordFloodgateBlock` should
+ * write to (the override tenant when one exists, else the base).
+ */
+function resolveTenant(tenantId?: string): { level: SecurityLevel; state: SecurityLevelState; source: string } {
+  if (isBaseTenant(tenantId)) {
+    return { level: getCurrentSecurityLevel(), state, source: BASE_TENANT };
+  }
+  const ov = overrides.get(tenantId as string);
+  if (ov) return { level: ov.level, state: ov.state, source: tenantId as string };
+  return { level: getCurrentSecurityLevel(), state, source: BASE_TENANT };
+}
+
 /** The `Date` constructor + `Date.now` are avoided in module scope; transitions
  *  stamp with `new Date().toISOString()` at call time (runtime, not module
  *  load). Tests inject deterministic clocks by calling `setSecurityLevel`. */
@@ -149,16 +202,17 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function pushAudit(event: AuditEventCanonical): SignedFloodgateAuditEvent {
+function pushAudit(target: SecurityLevelState, event: AuditEventCanonical): SignedFloodgateAuditEvent {
   const signed = signAuditEvent(event);
-  state.auditTrail.push(signed);
-  if (state.auditTrail.length > MAX_AUDIT_EVENTS) {
-    state.auditTrail.splice(0, state.auditTrail.length - MAX_AUDIT_EVENTS);
+  target.auditTrail.push(signed);
+  if (target.auditTrail.length > MAX_AUDIT_EVENTS) {
+    target.auditTrail.splice(0, target.auditTrail.length - MAX_AUDIT_EVENTS);
   }
   return signed;
 }
 
 function emitTransition(
+  target: SecurityLevelState,
   from: SecurityLevel,
   to: SecurityLevel,
   reason: string,
@@ -166,7 +220,7 @@ function emitTransition(
   tenantId: string,
 ): void {
   const ts = nowIso();
-  pushAudit({
+  pushAudit(target, {
     id: newAuditId(),
     action: AuditAction.SECURITY_LEVEL_CHANGED,
     severity: AuditSeverity.INFO,
@@ -177,7 +231,7 @@ function emitTransition(
     details: { from, to, reason },
   });
   if (from !== 'floodgate' && to === 'floodgate') {
-    pushAudit({
+    pushAudit(target, {
       id: newAuditId(),
       action: AuditAction.FLOODGATE_ENTERED,
       severity: AuditSeverity.CRITICAL,
@@ -188,7 +242,7 @@ function emitTransition(
       details: { from, to, reason },
     });
   } else if (from === 'floodgate' && to !== 'floodgate') {
-    pushAudit({
+    pushAudit(target, {
       id: newAuditId(),
       action: AuditAction.FLOODGATE_EXITED,
       severity: AuditSeverity.WARN,
@@ -201,9 +255,14 @@ function emitTransition(
   }
 }
 
-/** Current security level (sync, from the store cache). */
-export function getSecurityLevel(): SecurityLevel {
-  return getCurrentSecurityLevel();
+/**
+ * Current security level (sync). P0-7: `tenantId` selects the per-tenant
+ * override; base tenants (`undefined` / `'default'` / `'local'`) and any tenant
+ * without an override inherit the base level. Defaults to the base level so
+ * existing no-arg callers (local mode, dashboard, tests) are unchanged.
+ */
+export function getSecurityLevel(tenantId?: string): SecurityLevel {
+  return resolveTenant(tenantId).level;
 }
 
 /** Resolve a level string to a valid `SecurityLevel` (falls back to `normal`). */
@@ -211,23 +270,27 @@ export function resolveSecurityLevel(level: string): SecurityLevel {
   return (SECURITY_LEVELS as readonly string[]).includes(level) ? (level as SecurityLevel) : 'normal';
 }
 
-/** Snapshot of the floodgate/control state for the dashboard + API. */
-export function getFloodgateStatus(): FloodgateStatus {
-  const level = getSecurityLevel();
+/**
+ * Snapshot of the floodgate/control state for the dashboard + API. P0-7: the
+ * level + metadata + blocked-call counter are per-tenant (override, else
+ * inherited from the base posture).
+ */
+export function getFloodgateStatus(tenantId?: string): FloodgateStatus {
+  const r = resolveTenant(tenantId);
   return {
-    level,
-    locked: level === 'floodgate',
-    enteredAt: state.enteredAt,
-    floodgateClosedAt: state.floodgateClosedAt,
-    reason: state.reason,
-    changedBy: state.changedBy,
-    blockedCallCount: state.blockedCallCount,
+    level: r.level,
+    locked: r.level === 'floodgate',
+    enteredAt: r.state.enteredAt,
+    floodgateClosedAt: r.state.floodgateClosedAt,
+    reason: r.state.reason,
+    changedBy: r.state.changedBy,
+    blockedCallCount: r.state.blockedCallCount,
   };
 }
 
-/** Resolve the active level's config (used by the decide() gate). */
-export function getSecurityLevelConfig(): SecurityLevelConfig {
-  return SECURITY_LEVEL_CONFIGS[getSecurityLevel()];
+/** Resolve the active level's config (used by the decide() gate). P0-7: per-tenant. */
+export function getSecurityLevelConfig(tenantId?: string): SecurityLevelConfig {
+  return SECURITY_LEVEL_CONFIGS[getSecurityLevel(tenantId)];
 }
 
 export interface SetSecurityLevelResult {
@@ -251,26 +314,52 @@ export function setSecurityLevel(
   actor: string,
   tenantId = 'default',
 ): SetSecurityLevelResult | null {
-  const from = getSecurityLevel();
+  const base = isBaseTenant(tenantId);
+  const from = getSecurityLevel(tenantId);
   const needReason = to === 'floodgate' || from === 'floodgate';
   if (needReason && (!reason || reason.trim().length < 8)) {
     return null;
   }
   const cleanReason = (reason ?? '').trim() || null;
-  setCurrentSecurityLevel(to);
   const ts = nowIso();
-  state.enteredAt = ts;
-  state.changedBy = actor;
-  state.reason = cleanReason;
-  if (from !== 'floodgate' && to === 'floodgate') {
-    state.floodgateClosedAt = ts;
-    state.blockedCallCount = 0;
-    state.recentBlocked = [];
-  } else if (from === 'floodgate' && to !== 'floodgate') {
-    state.floodgateClosedAt = null;
+
+  // P0-7: base tenants mutate the shared base cache + state (durable + restart-
+  // safe via the existing store path); non-base tenants mutate an isolated
+  // per-tenant override (durable write fire-and-forget; reverts to base on
+  // restart, which is the safe direction — a runtime escalation expires).
+  let target: SecurityLevelState;
+  let auditTenant: string;
+  if (base) {
+    setCurrentSecurityLevel(to);
+    target = state;
+    auditTenant = BASE_TENANT;
+  } else {
+    const tid = tenantId as string;
+    let ov = overrides.get(tid);
+    if (!ov) {
+      ov = { level: from, state: freshState() };
+      overrides.set(tid, ov);
+    }
+    ov.level = to;
+    target = ov.state;
+    auditTenant = tid;
+    // fire-and-forget durable write so a per-tenant level can survive a restart
+    // when the durable sink is configured; failures are logged in store.ts.
+    void saveTenantSecurityLevel(to, tid);
   }
-  emitTransition(from, to, cleanReason ?? '', actor, tenantId);
-  return { from, to, status: getFloodgateStatus() };
+
+  target.enteredAt = ts;
+  target.changedBy = actor;
+  target.reason = cleanReason;
+  if (from !== 'floodgate' && to === 'floodgate') {
+    target.floodgateClosedAt = ts;
+    target.blockedCallCount = 0;
+    target.recentBlocked = [];
+  } else if (from === 'floodgate' && to !== 'floodgate') {
+    target.floodgateClosedAt = null;
+  }
+  emitTransition(target, from, to, cleanReason ?? '', actor, auditTenant);
+  return { from, to, status: getFloodgateStatus(tenantId) };
 }
 
 /** Emergency close — jump straight to `floodgate`. Reason required. */
@@ -286,7 +375,7 @@ export function reopenFloodgate(
   target: SecurityLevel = 'paranoid',
   tenantId = 'default',
 ): SetSecurityLevelResult | null {
-  if (getSecurityLevel() !== 'floodgate') return null; // nothing to reopen
+  if (getSecurityLevel(tenantId) !== 'floodgate') return null; // nothing to reopen
   return setSecurityLevel(target, reason, actor, tenantId);
 }
 
@@ -295,15 +384,22 @@ export function reopenFloodgate(
  * pushes to the recent-blocked ring buffer, and emits a signed
  * `FLOODGATE_BLOCKED_CALL` audit event. Called from the decide() gate
  * (policy-engine) on every floodgate block.
+ *
+ * P0-7: the counter + ring buffer + audit trail belong to the SOURCE tenant —
+ * the tenant whose effective level caused the block (the override tenant when
+ * one exists, else the base). The signed audit event is still stamped with the
+ * CALL's `tenantId`, so the trail records which tenant's call was blocked even
+ * when the level was inherited from the base posture.
  */
 export function recordFloodgateBlock(call: Omit<FloodgateBlockedCall, 'at'>): void {
   const entry: FloodgateBlockedCall = { ...call, at: nowIso() };
-  state.blockedCallCount += 1;
-  state.recentBlocked.push(entry);
-  if (state.recentBlocked.length > MAX_BLOCKED_CALLS) {
-    state.recentBlocked.splice(0, state.recentBlocked.length - MAX_BLOCKED_CALLS);
+  const target = resolveTenant(call.tenantId).state;
+  target.blockedCallCount += 1;
+  target.recentBlocked.push(entry);
+  if (target.recentBlocked.length > MAX_BLOCKED_CALLS) {
+    target.recentBlocked.splice(0, target.recentBlocked.length - MAX_BLOCKED_CALLS);
   }
-  pushAudit({
+  pushAudit(target, {
     id: newAuditId(),
     action: AuditAction.FLOODGATE_BLOCKED_CALL,
     severity: AuditSeverity.WARN,
@@ -320,28 +416,34 @@ export function recordFloodgateBlock(call: Omit<FloodgateBlockedCall, 'at'>): vo
   });
 }
 
-/** Recent blocked calls (newest last), copy-out. */
-export function getRecentBlockedCalls(): FloodgateBlockedCall[] {
-  return state.recentBlocked.map((c) => ({ ...c }));
+/** Recent blocked calls (newest last), copy-out. P0-7: per-tenant (override
+ *  else inherited base). No-arg reads the base trail (local mode / dashboard). */
+export function getRecentBlockedCalls(tenantId?: string): FloodgateBlockedCall[] {
+  return resolveTenant(tenantId).state.recentBlocked.map((c) => ({ ...c }));
 }
 
-/** Signed floodgate/security-level audit trail (newest last), copy-out. */
-export function getFloodgateAuditTrail(): SignedFloodgateAuditEvent[] {
-  return state.auditTrail.map((e) => ({ ...e }));
+/** Signed floodgate/security-level audit trail (newest last), copy-out. P0-7:
+ *  per-tenant (override else inherited base). */
+export function getFloodgateAuditTrail(tenantId?: string): SignedFloodgateAuditEvent[] {
+  return resolveTenant(tenantId).state.auditTrail.map((e) => ({ ...e }));
 }
 
 /** Verify every event in the trail against its HMAC signature. Returns the
- *  count of events whose signature did NOT verify (0 = trail intact). */
-export function verifyFloodgateAuditTrail(): { total: number; invalid: number } {
+ *  count of events whose signature did NOT verify (0 = trail intact). P0-7:
+ *  per-tenant (override else inherited base). */
+export function verifyFloodgateAuditTrail(tenantId?: string): { total: number; invalid: number } {
+  const trail = resolveTenant(tenantId).state.auditTrail;
   let invalid = 0;
-  for (const e of state.auditTrail) {
+  for (const e of trail) {
     if (!verifyAuditEventSignature(e)) invalid += 1;
   }
-  return { total: state.auditTrail.length, invalid };
+  return { total: trail.length, invalid };
 }
 
-/** TEST ONLY — reset all in-memory state + the store cache. */
+/** TEST ONLY — reset all in-memory state + the store cache, including the
+ *  P0-7 per-tenant override map. */
 export function __resetSecurityLevelForTests(): void {
-  state = { ...initialState, recentBlocked: [], auditTrail: [] };
+  state = freshState();
+  overrides.clear();
   setCurrentSecurityLevel('normal');
 }

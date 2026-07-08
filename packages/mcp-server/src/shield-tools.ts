@@ -1098,10 +1098,11 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     inputSchema: z.object({ context: ContextSchema }),
     async handler(input) {
       const i = input as { context?: Record<string, string> };
-      void makeContext(ctxFrom(i.context));
-      const status = getFloodgateStatus();
-      const audit = getFloodgateAuditTrail();
-      const verify = verifyFloodgateAuditTrail();
+      const ctx = makeContext(ctxFrom(i.context));
+      // P0-7: read the per-tenant posture (override else inherited base).
+      const status = getFloodgateStatus(ctx.tenantId);
+      const audit = getFloodgateAuditTrail(ctx.tenantId);
+      const verify = verifyFloodgateAuditTrail(ctx.tenantId);
       return {
         level: status.level,
         locked: status.locked,
@@ -1110,7 +1111,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         reason: status.reason,
         changed_by: status.changedBy,
         blocked_call_count: status.blockedCallCount,
-        recent_blocked_calls: getRecentBlockedCalls(),
+        recent_blocked_calls: getRecentBlockedCalls(ctx.tenantId),
         audit_trail: audit,
         audit_signature_valid: verify.invalid === 0,
         audit_invalid_signatures: verify.invalid,

@@ -21,7 +21,9 @@ const startedAt = Date.now();
 
 export const diagnosticsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/diagnostics', async () => {
-    const fg = getFloodgateStatus();
+    // Local/desktop diagnostic snapshot — reads the base (local) tenant posture.
+    const tenantId = process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+    const fg = getFloodgateStatus(tenantId);
     const cd = readStatus();
     const dataDir = process.env.JAK_SHIELD_DATA_DIR ?? '';
     const settingsPath = process.env.JAK_SHIELD_SETTINGS_PATH ?? (dataDir ? join(dataDir, 'settings.json') : '');
@@ -61,7 +63,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (app) => {
         level: fg.level,
         locked: fg.locked,
         blocked_call_count: fg.blockedCallCount,
-        recent_blocked_calls: getRecentBlockedCalls(),
+        recent_blocked_calls: getRecentBlockedCalls(tenantId),
         available_levels: SECURITY_LEVELS,
       },
       claudeDesktop: {

@@ -1,12 +1,13 @@
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
-import { ConnectorNotConfiguredError } from '@jak-shield/core';
+import { ConnectorNotConfiguredError, getConnectorCredential } from '@jak-shield/core';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
 const API = 'https://api.github.com';
 
 function token(): string {
-  const t = process.env.GITHUB_TOKEN;
+  // P0-8: per-tenant credential runtime (async-scoped); falls back to process.env.
+  const t = getConnectorCredential('GITHUB_TOKEN');
   if (!t) throw new ConnectorNotConfiguredError('github', ['GITHUB_TOKEN']);
   return t;
 }

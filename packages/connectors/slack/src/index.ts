@@ -1,10 +1,13 @@
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
-import { ConnectorNotConfiguredError } from '@jak-shield/core';
+import { ConnectorNotConfiguredError, getConnectorCredential } from '@jak-shield/core';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
 function token(): string {
-  const t = process.env.SLACK_BOT_TOKEN;
+  // P0-8: resolve via the async-scoped credential runtime so concurrent tenants
+  // do not cross-leak tokens via the shared process.env. Falls back to
+  // process.env in local / CLI mode (no scope active).
+  const t = getConnectorCredential('SLACK_BOT_TOKEN');
   if (!t) throw new ConnectorNotConfiguredError('slack', ['SLACK_BOT_TOKEN']);
   return t;
 }
