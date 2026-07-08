@@ -37,10 +37,10 @@ One prompt injection in a webpage → one `DROP TABLE` → one leaked SSN → on
 
 **3/11 — what JAK Shield does**
 
-Sits at the MCP tool-call boundary. 13-stage decision pipeline:
+Sits at the MCP tool-call boundary. 10-stage decision pipeline (+ post-processing):
 
 ⚡ Block destructive SQL / shell
-🩺 Redact PII (27 floor types + 4 NER + checksums)
+🩺 Redact PII (26 floor types + 4 NER + checksums)
 🧬 Detect injection (6 stages, 13 non-English languages plus English)
 🧲 Track taint across calls
 🔗 Detect attack chains

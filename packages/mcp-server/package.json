@@ -61,7 +61,7 @@
   "engines": {
     "node": ">=20.0.0"
   },
-  "description": "JAK Shield MCP server (stdio + HTTP transports). Exposes 20 shield.* security tools + 24 protected connectors to any MCP-compatible client (Claude Desktop, OpenAI Agents SDK, Cursor, VS Code).",
+  "description": "JAK Shield MCP server (stdio + HTTP transports). Exposes 41 shield.* security and control tools over 13 connector families providing 24 registered connector operations, to any MCP-compatible client (Claude Desktop, Cursor, VS Code, custom clients).",
   "keywords": [
     "mcp",
     "ai-safety",

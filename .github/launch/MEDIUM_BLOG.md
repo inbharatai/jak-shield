@@ -33,7 +33,7 @@ JAK Shield is my attempt to fill the second gap.
 
 ## What it does
 
-JAK Shield is an MCP-native gateway. Every tool call from any MCP-compatible AI client passes through it. The gateway runs a deterministic 13-stage decision pipeline and emits one of five outcomes:
+JAK Shield is an MCP-native gateway. Every tool call from any MCP-compatible AI client passes through it. The gateway runs a deterministic 10-stage decision pipeline (plus post-processing) and emits one of five outcomes:
 
 1. **allow** — proceed to the real connector
 2. **block** — refuse, audit, return a `safe_alternative` suggestion

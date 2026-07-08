@@ -43,7 +43,7 @@
   "engines": {
     "node": ">=20.0.0"
   },
-  "description": "JAK Shield DLP: PII detection across 28 identifier types with cryptographic checksum validators (Luhn, Verhoeff, mod-97, ABA, mod-11, CPF, CNPJ, …) + secrets detection + persistence-time redaction.",
+  "description": "JAK Shield DLP: PII detection across 27 floor types with cryptographic checksum validators (Luhn, Verhoeff, mod-97, ABA, mod-11, CPF, CNPJ, …) + 4 NER-only types via the optional Presidio booster + 12 secret types + persistence-time redaction.",
   "keywords": [
     "mcp",
     "ai-safety",

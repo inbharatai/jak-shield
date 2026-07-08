@@ -42,9 +42,9 @@ const PACKAGE_KEYWORDS = {
 const DESCRIPTIONS = {
   '@jak-shield/shared': 'JAK Shield shared types and enums (UserRole, RiskLevel, DecisionAction, ComplianceTag) plus a tiny structured logger.',
   '@jak-shield/core': 'JAK Shield core: tamper-evident decision signing (HMAC-SHA256), AES-256-GCM field cipher, canonical-stable hashing, ID generators, error classes.',
-  '@jak-shield/dlp': 'JAK Shield DLP: PII detection across 28 identifier types with cryptographic checksum validators (Luhn, Verhoeff, mod-97, ABA, mod-11, CPF, CNPJ, …) + secrets detection + persistence-time redaction.',
-  '@jak-shield/prompt-shield': 'JAK Shield prompt-injection detector: 6 detection stages (standard, structural HTML/JSON, Unicode confusables, base64/hex/percent decode, spaced-letters, multilingual) across 13 non-English languages + English baseline.',
-  '@jak-shield/policy-engine': 'JAK Shield policy engine: deterministic decide() pipeline, 8 built-in rules, RBAC, MinHash taint tracker, EWMA anomaly detector, 20 cross-call attack-chain patterns, capability tokens, regulatory-hint detector.',
+  '@jak-shield/dlp': 'JAK Shield DLP: PII detection across 27 floor types with cryptographic checksum validators (Luhn, Verhoeff, mod-97, ABA, mod-11, CPF, CNPJ, …) + 4 NER-only types via the optional Presidio booster + 12 secret types + persistence-time redaction.',
+  '@jak-shield/prompt-shield': 'JAK Shield prompt-injection detector: 6 detection stages (standard, structural HTML/JSON, Unicode confusables, base64/hex/percent decode, spaced-letters, multilingual) — 24 standard + 65 extended patterns across 13 non-English languages + English baseline.',
+  '@jak-shield/policy-engine': 'JAK Shield policy engine: deterministic decide() pipeline, 8 built-in rules, RBAC, MinHash taint tracker, EWMA anomaly detector, 19 cross-call attack-chain patterns, capability tokens, regulatory-hint detector.',
   '@jak-shield/openai-classifier': 'JAK Shield OpenAI risk-classifier advisor (1.5s timeout, 60s cache, graceful degrade). Never overrides a deterministic block.',
   '@jak-shield/audit-log': 'JAK Shield audit logger with console + Prisma sinks. Auto-redacts PII before persistence.',
   '@jak-shield/approval-gateway': 'JAK Shield approval queue + Prisma schema. In-memory and Postgres-backed implementations.',
@@ -52,7 +52,7 @@ const DESCRIPTIONS = {
   '@jak-shield/observability': 'JAK Shield observability: in-process Prometheus metrics, token-bucket rate limiter, circuit breaker.',
   '@jak-shield/connectors-registry': 'JAK Shield connector registry — every protected tool registers here. Wraps execution with output sanitization + taint recording.',
   '@jak-shield/connectors-bundle': 'JAK Shield default connector bundle — registers all 13 built-in connectors.',
-  '@jak-shield/mcp-server': 'JAK Shield MCP server (stdio + HTTP transports). Exposes 20 shield.* security tools + 24 protected connectors to any MCP-compatible client (Claude Desktop, OpenAI Agents SDK, Cursor, VS Code).',
+  '@jak-shield/mcp-server': 'JAK Shield MCP server (stdio + HTTP transports). Exposes 41 shield.* security and control tools over 13 connector families providing 24 registered connector operations, to any MCP-compatible client (Claude Desktop, Cursor, VS Code, custom clients).',
 };
 
 async function main() {

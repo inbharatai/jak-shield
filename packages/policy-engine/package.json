@@ -48,7 +48,7 @@
   "engines": {
     "node": ">=20.0.0"
   },
-  "description": "JAK Shield policy engine: deterministic decide() pipeline, 8 built-in rules, RBAC, MinHash taint tracker, EWMA anomaly detector, 20 cross-call attack-chain patterns, capability tokens, regulatory-hint detector.",
+  "description": "JAK Shield policy engine: deterministic decide() pipeline, 8 built-in rules, RBAC, MinHash taint tracker, EWMA anomaly detector, 19 cross-call attack-chain patterns, capability tokens, regulatory-hint detector.",
   "keywords": [
     "mcp",
     "ai-safety",
