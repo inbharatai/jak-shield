@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { createWriteStream, mkdirSync, existsSync, type WriteStream } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { apiServerPath, dashboardLaunch, dataDir, nodeExecutable, mcpStdioPath } from './paths.js';
-import { loadOrCreateSecret } from './secret-store.js';
+import { loadOrCreateSecret, deriveLocalSecrets } from './secret-store.js';
 
 export type ServiceState = 'starting' | 'running' | 'stopped' | 'crashed';
 
@@ -108,23 +108,27 @@ export class ServiceManager extends EventEmitter {
 
   private apiEnv(): Record<string, string> {
     const secret = loadOrCreateSecret();
+    // P1-22: derive an independent subkey per signing concern (decision HMAC,
+    // JWT, cookie, audit HMAC, capability-token HMAC) from the one persisted
+    // high-entropy local secret via HKDF-SHA256. The bundled API has
+    // NODE_ENV=production baked in, so it enforces real signing secrets at boot
+    // (no dev-default signing). Each stream is now cryptographically distinct
+    // — a leak of one derived key does not immediately forge the others, and
+    // the audit / capability-token streams no longer share the decision key.
+    const keys = deriveLocalSecrets(secret);
     const dir = dataDir();
     const stdio = mcpStdioPath();
-    // Common env for the API. All local; no cloud, no Postgres required.
-    // The bundled API has NODE_ENV=production baked in, so it enforces real
-    // signing secrets at boot (no dev-default signing). One high-entropy
-    // local secret — generated per-install, persisted mode 0600 — backs all
-    // three signing concerns (decision HMAC, JWT, cookie). That is sufficient
-    // and honest for a single-user local install.
     return {
       ...process.env,
       SHIELD_API_PORT: String(API_PORT),
       SHIELD_API_HOST: '127.0.0.1',
       SHIELD_AUTH_OPTIONAL: '1',
       JAK_SHIELD_DATA_DIR: dir,
-      JAK_SHIELD_DECISION_HMAC: secret,
-      JAK_SHIELD_JWT_SECRET: secret,
-      JAK_SHIELD_COOKIE_SECRET: secret,
+      JAK_SHIELD_DECISION_HMAC: keys.decisionHmac,
+      JAK_SHIELD_JWT_SECRET: keys.jwtSecret,
+      JAK_SHIELD_COOKIE_SECRET: keys.cookieSecret,
+      JAK_SHIELD_AUDIT_HMAC: keys.auditHmac,
+      JAK_SHIELD_CAP_TOKEN_SECRET: keys.capTokenSecret,
       JAK_SHIELD_STDIO_PATH: stdio,
       JAK_SHIELD_SETTINGS_PATH: join(dir, 'settings.json'),
       SHIELD_DEFAULT_TENANT_ID: 'local',

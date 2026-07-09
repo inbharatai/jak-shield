@@ -13,7 +13,7 @@
 import { app } from 'electron';
 import { join } from 'node:path';
 import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { hkdfSync, randomBytes } from 'node:crypto';
 
 function secretPath(): string {
   return join(app.getPath('userData'), 'shield-secret.json');
@@ -43,4 +43,41 @@ export function loadOrCreateSecret(): string {
     // Windows ignores POSIX modes; best-effort. The file is in userData (per-user).
   }
   return cached;
+}
+
+/**
+ * HKDF-SHA256 subkey derivation for the local install.
+ *
+ * The desktop shell persists ONE high-entropy secret (above) and derives an
+ * INDEPENDENT 32-byte subkey per signing concern: decision HMAC, JWT, cookie,
+ * audit stream, capability-token HMAC. HKDF gives domain separation — a leak of
+ * one derived key does not yield the others, and none equals the raw root secret.
+ *
+ * This is a self-contained copy of the pure implementation in
+ * `packages/core/src/local-secrets.ts` (the desktop app is a standalone packaged
+ * shell and does not depend on `@jak-shield/core`). The salt + info labels MUST
+ * stay byte-identical to the core version so the two produce the same keys for a
+ * given root secret. Keep them in sync if either changes.
+ */
+export const LOCAL_SECRET_HKDF_SALT = 'jak-shield-local-v1';
+
+export interface LocalSecrets {
+  decisionHmac: string;
+  jwtSecret: string;
+  cookieSecret: string;
+  auditHmac: string;
+  capTokenSecret: string;
+}
+
+export function deriveLocalSecrets(rootSecret: string): LocalSecrets {
+  const ikm = Buffer.from(rootSecret, 'utf8');
+  const derive = (label: string): string =>
+    Buffer.from(hkdfSync('sha256', ikm, LOCAL_SECRET_HKDF_SALT, `jak-shield/${label}`, 32)).toString('hex');
+  return {
+    decisionHmac: derive('decision-hmac'),
+    jwtSecret: derive('jwt-secret'),
+    cookieSecret: derive('cookie-secret'),
+    auditHmac: derive('audit-hmac'),
+    capTokenSecret: derive('cap-token-secret'),
+  };
 }

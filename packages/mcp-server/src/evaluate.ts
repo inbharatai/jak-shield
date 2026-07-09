@@ -1,4 +1,4 @@
-import { AuditAction, AuditSeverity, DecisionAction, RiskLevel, UserRole } from '@jak-shield/shared';
+import { AuditAction, AuditSeverity, DecisionAction, RiskLevel, ToolRiskClass, UserRole } from '@jak-shield/shared';
 import type { PolicyDecision, ToolCallContext, ToolCallRequest, ToolExecutionResult } from '@jak-shield/shared';
 import { decide } from '@jak-shield/policy-engine';
 import { getLocalAiBooster, applyLocalAiAdvice, verifyCapability } from '@jak-shield/policy-engine';
@@ -52,6 +52,26 @@ export interface EvaluateOptions {
    * lift a block for a different rule or different call args.
    */
   overrideToken?: string;
+  /**
+   * P1-18: a scoped, single-use capability token authorizing execution of ONE
+   * exact (tenant, toolName, args) high-risk connector call. When capability-
+   * token enforcement is enabled, DESTRUCTIVE / EXTERNAL_SIDE_EFFECT connectors
+   * verify+burn this token before running; absent/invalid → BLOCK (the call is
+   * NOT executed). The token is bound to the tool name + args hash, so it
+   * cannot authorize a different call, and single-use so an intercepted token
+   * cannot be replayed. Ignored for low-risk (READ_ONLY / WRITE) tools and for
+   * the override/approval-grant paths, which carry their own stronger
+   * authorization.
+   */
+  capabilityToken?: string;
+  /**
+   * P1-18: opt in to capability-token enforcement for high-risk connectors.
+   * When true (or when `JAK_SHIELD_ENFORCE_CAP_TOKENS=1` is set), an
+   * ALLOW/REDACT path that reaches a DESTRUCTIVE / EXTERNAL_SIDE_EFFECT
+   * connector without a valid `capabilityToken` is BLOCKED before execution.
+   * Default false (back-compat: the execute path is unchanged).
+   */
+  enforceCapabilityTokens?: boolean;
 }
 
 const DEFAULT_TENANT_ID = process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
@@ -200,7 +220,9 @@ export async function evaluateAndMaybeExecute(
             resource: req.toolName,
             details: { rule: finalDecision.rule, requestId: req.context.requestId, jti: v.claims?.jti },
           });
-          const executed = await executeConnector(req, finalDecision, redactedArgs, options);
+          // alreadyAuthorized=true: the override token already bound+burned a
+          // capability for this exact call, so the P1-18 cap-token gate is skipped.
+          const executed = await executeConnector(req, finalDecision, redactedArgs, options, true);
           // Re-sign as ALLOW so the returned decision is truthful: the block was
           // override-lifted and the call executed under heightened scrutiny.
           return {
@@ -239,7 +261,9 @@ export async function evaluateAndMaybeExecute(
       if (options.approvalGrant) {
         const granted = await tryHonorApprovalGrant(req, finalDecision, options.approvalGrant, audit);
         if (granted.outcome === 'execute') {
-          const executed = await executeConnector(req, finalDecision, redactedArgs, options);
+          // alreadyAuthorized=true: the signed approval grant already authorized
+          // this exact call, so the P1-18 cap-token gate is skipped.
+          const executed = await executeConnector(req, finalDecision, redactedArgs, options, true);
           // Re-sign as ALLOW so the returned decision is truthful: the call was
           // grant-authorized and executed, not still pending approval. Without
           // this, callers checking `action === REQUIRES_APPROVAL` would believe
@@ -308,7 +332,10 @@ export async function evaluateAndMaybeExecute(
       if (options.enableExecution === false) {
         return { decision: finalDecision };
       }
-      return executeConnector(req, finalDecision, redactedArgs, options);
+      // alreadyAuthorized=false: a plain ALLOW/REDACT carries no override /
+      // approval grant, so the P1-18 cap-token gate applies when enforcement
+      // is on and the connector is high-risk.
+      return executeConnector(req, finalDecision, redactedArgs, options, false);
     }
   }
 }
@@ -414,6 +441,7 @@ async function executeConnector(
   finalDecision: PolicyDecision,
   redactedArgs: Record<string, unknown>,
   options: EvaluateOptions,
+  alreadyAuthorized = false,
 ): Promise<{ decision: PolicyDecision; result?: ToolExecutionResult }> {
   const audit = getAuditLogger();
   const tool = getConnectorTool(req.toolName);
@@ -422,6 +450,78 @@ async function executeConnector(
       decision: { ...finalDecision },
       result: { success: false, error: `Tool '${req.toolName}' is not a registered connector. Use shield.evaluate_tool_call only.` },
     };
+  }
+  // P1-18: when capability-token enforcement is opted in, a high-risk connector
+  // (DESTRUCTIVE / EXTERNAL_SIDE_EFFECT) reached via a plain ALLOW/REDACT —
+  // i.e. NOT already authorized by a signed override token or approval grant —
+  // must present a scoped, single-use capability token bound to this exact
+  // (tenant, toolName, args). verifyCapability burns the token on success, so
+  // an intercepted token cannot be replayed and a token minted for one call
+  // cannot authorize another. A missing/invalid token BLOCKS before execution.
+  const enforce = options.enforceCapabilityTokens ?? process.env.JAK_SHIELD_ENFORCE_CAP_TOKENS === '1';
+  const highRisk =
+    tool.metadata.riskClass === ToolRiskClass.DESTRUCTIVE ||
+    tool.metadata.riskClass === ToolRiskClass.EXTERNAL_SIDE_EFFECT;
+  if (enforce && highRisk && !alreadyAuthorized) {
+    const token = options.capabilityToken;
+    if (!token) {
+      await audit.log({
+        tenantId: req.context.tenantId,
+        action: AuditAction.CAP_TOKEN_REJECTED,
+        severity: AuditSeverity.WARN,
+        resource: req.toolName,
+        details: { reason: 'missing capability token for high-risk connector', requestId: req.context.requestId, riskClass: tool.metadata.riskClass },
+      });
+      const blocked = signDecision({
+        ...finalDecision,
+        action: DecisionAction.BLOCK,
+        reason: 'high-risk connector requires a scoped capability token (enforcement enabled)',
+        rule: 'capability-token',
+      });
+      await audit.log({
+        tenantId: req.context.tenantId,
+        action: AuditAction.TOOL_CALL_BLOCKED,
+        severity: AuditSeverity.WARN,
+        resource: req.toolName,
+        details: { reason: blocked.reason, rule: 'capability-token', requestId: req.context.requestId },
+      });
+      return { decision: blocked };
+    }
+    const v = verifyCapability(token, {
+      tenantId: req.context.tenantId,
+      toolName: req.toolName,
+      args: req.args ?? {},
+    });
+    if (!v.ok) {
+      await audit.log({
+        tenantId: req.context.tenantId,
+        action: AuditAction.CAP_TOKEN_REJECTED,
+        severity: AuditSeverity.WARN,
+        resource: req.toolName,
+        details: { reason: v.reason ?? 'invalid', requestId: req.context.requestId, jti: v.claims?.jti, riskClass: tool.metadata.riskClass },
+      });
+      const blocked = signDecision({
+        ...finalDecision,
+        action: DecisionAction.BLOCK,
+        reason: `capability token rejected: ${v.reason ?? 'invalid'}`,
+        rule: 'capability-token',
+      });
+      await audit.log({
+        tenantId: req.context.tenantId,
+        action: AuditAction.TOOL_CALL_BLOCKED,
+        severity: AuditSeverity.WARN,
+        resource: req.toolName,
+        details: { reason: blocked.reason, rule: 'capability-token', requestId: req.context.requestId },
+      });
+      return { decision: blocked };
+    }
+    await audit.log({
+      tenantId: req.context.tenantId,
+      action: AuditAction.CAP_TOKEN_HONORED,
+      severity: AuditSeverity.INFO,
+      resource: req.toolName,
+      details: { requestId: req.context.requestId, jti: v.claims?.jti, riskClass: tool.metadata.riskClass },
+    });
   }
   const argsToUse = finalDecision.redactedArgs ?? req.args ?? {};
   const requiredEnv = options.requiredCredentials ?? envFor(req.toolName);

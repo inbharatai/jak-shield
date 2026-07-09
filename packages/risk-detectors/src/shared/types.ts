@@ -90,6 +90,9 @@ export interface RiskCase {
   caseId: string;
   /** Tamper-evident HMAC — sibling of `PolicyDecision.signature`. */
   signature?: string;
+  /** P1-19: sha256 over the load-bearing projection of `findings[]`, bound into
+   *  the signed canonical by `signRiskCase`. Stamped on every signed case. */
+  findingsHash?: string;
 }
 
 /**

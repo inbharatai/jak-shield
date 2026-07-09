@@ -73,6 +73,10 @@ export enum AuditAction {
   OVERRIDE_TOKEN_HONORED = 'OVERRIDE_TOKEN_HONORED',
   /** A presented override token was rejected (bad signature / expired / replay / rule or args mismatch). */
   OVERRIDE_TOKEN_REJECTED = 'OVERRIDE_TOKEN_REJECTED',
+  /** P1-18: a scoped, single-use capability token authorized execution of a high-risk connector (DESTRUCTIVE / EXTERNAL_SIDE_EFFECT). Burned on honor. */
+  CAP_TOKEN_HONORED = 'CAP_TOKEN_HONORED',
+  /** P1-18: a capability token was required for a high-risk connector but missing/invalid/expired/replay/args-mismatch — the call is blocked. */
+  CAP_TOKEN_REJECTED = 'CAP_TOKEN_REJECTED',
   PII_DETECTED = 'PII_DETECTED',
   PII_REDACTED = 'PII_REDACTED',
   INJECTION_DETECTED = 'INJECTION_DETECTED',

@@ -29,6 +29,8 @@ export {
   setCurrentSecurityLevel,
   loadTenantReviews,
   saveTenantReview,
+  loadTenantSector,
+  saveTenantSector,
   type SettingsStore,
   type RiskCaseReview,
 } from './store.js';

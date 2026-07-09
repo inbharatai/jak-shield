@@ -14,7 +14,7 @@
  * strips the disclaimer strings — a printed report must carry the same
  * "this is signals, not a verdict" posture as the live scan.
  */
-import { verifyRiskCaseSignature } from '@jak-shield/core';
+import { verifyRiskCaseSignature, hashFindings } from '@jak-shield/core';
 import type { ComplianceTag, DecisionProvenance } from '@jak-shield/shared';
 import { DecisionAction, RiskLevel } from '@jak-shield/shared';
 import type { RiskCase, RiskFinding, RiskSignal, ArtifactRef } from '../shared/types.js';
@@ -47,6 +47,13 @@ export interface RiskReport {
   caseId: string;
   generatedAtISO: string;
   signatureValid: boolean;
+  /** P1-19: sha256 over the load-bearing projection of findings[], bound into
+   *  the case signature. Surfaced so an audit reader can independently confirm
+   *  the findings coverage (recompute and compare). */
+  findingsHash?: string;
+  /** P1-19: false when the case carries a signed findingsHash but the live
+   *  findings hash diverges — i.e. findings were mutated after signing. */
+  findingsTampered: boolean;
   artifact: {
     kind: ArtifactRef['kind'];
     name?: string;
@@ -78,11 +85,28 @@ export function buildRiskReport(
 ): RiskReport {
   const reviews = opts.reviews ?? [];
   const signatureValid = verifyRiskCaseSignature(riskCase);
+  // P1-19: surface the signed findings hash + whether the LIVE findings diverge
+  // from it, so a reader can distinguish "findings mutated after signing" from
+  // a verdict-header or secret mismatch.
+  const liveFindingsHash = riskCase.findings.length > 0
+    ? hashFindings(riskCase.findings.map((f) => ({
+        detectorPack: f.detectorPack,
+        score: f.score,
+        recommendedAction: String(f.recommendedAction),
+        safeAlternative: f.safeAlternative,
+        compliance: f.compliance,
+        signals: f.signals.map((s) => ({ source: s.source, detail: s.detail, weight: s.weight, confidence: s.confidence })),
+      })))
+    : undefined;
+  const findingsTampered =
+    riskCase.findingsHash !== undefined && liveFindingsHash !== undefined && riskCase.findingsHash !== liveFindingsHash;
   return {
     schemaVersion: 1,
     caseId: riskCase.caseId,
     generatedAtISO: opts.generatedAtISO ?? new Date().toISOString(),
     signatureValid,
+    findingsHash: riskCase.findingsHash,
+    findingsTampered,
     artifact: {
       kind: riskCase.artifact.kind,
       name: riskCase.artifact.name,
@@ -140,6 +164,9 @@ export function riskReportToText(report: RiskReport): string {
   lines.push(`Case ID:        ${report.caseId}`);
   lines.push(`Generated:      ${report.generatedAtISO}`);
   lines.push(`Signature:      ${report.signatureValid ? 'VALID (tamper-evident)' : 'INVALID — possible tampering'}`);
+  if (report.findingsHash) {
+    lines.push(`Findings hash:   ${report.findingsHash.slice(0, 16)}…  ${report.findingsTampered ? 'FINDINGS TAMPERED' : 'findings covered'}`);
+  }
   lines.push(`Artifact:       ${report.artifact.kind}${report.artifact.name ? ` — ${report.artifact.name}` : ''}${report.artifact.url ? ` (${report.artifact.url})` : ''}`);
   lines.push(`Score:          ${report.score.toFixed(3)}  (risk: ${report.risk})`);
   lines.push(`Action:         ${report.recommendedAction}`);

@@ -22,6 +22,22 @@ function ctxFrom(raw: Record<string, string> | undefined): Parameters<typeof mak
 }
 
 /**
+ * P1-20: resolve the tenant id to key MCP policy/sector/watchlist reads+writes
+ * against. Returns `undefined` for the base / single-tenant case (local CLI,
+ * MCP stdio, the `local`/`default` tenants) so the per-tenant store helpers
+ * fall back to the sync cache — byte-identical to the pre-P1-20 single-tenant
+ * behavior and every existing test. For a real (non-base) tenant it returns the
+ * tenant id so the durable store is read/written scoped to that tenant (the
+ * HTTP MCP transport sets the ambient tenant from the authenticated API key).
+ * Without this, every MCP tenant shared one global policy/sector/watchlist.
+ */
+function storeTenant(ctx: ReturnType<typeof makeContext>): string | undefined {
+  const t = ctx.tenantId;
+  if (!t || t === 'local' || t === 'default') return undefined;
+  return t;
+}
+
+/**
  * Role privilege order (mirrors apps/api auth middleware). Higher index = more
  * privileged. Used to gate control-plane shield.* tools by `minRole`.
  */
@@ -58,20 +74,23 @@ import { listConnectorTools } from '@jak-shield/connectors-registry';
 import { decisionToJson, verifyDecisionSignature, verifyRiskCaseSignature, newId, type ApprovalGrant } from '@jak-shield/core';
 import {
   scan,
-  getWatchlists,
   addToWatchlist,
-  getCurrentPolicyMode,
-  setCurrentPolicyMode,
   POLICY_MODES,
+  resolvePolicyMode,
   getRdapProvider,
   rdapEnabled,
   getActiveCorporateRegistryProvider,
-  setCurrentSector,
-  getCurrentSector,
   resolveSectorPreset,
   SECTORS,
-  getSettingsStore,
   flushSettings,
+  loadTenantWatchlists,
+  loadTenantPolicyMode,
+  loadTenantSector,
+  saveTenantWatchlists,
+  saveTenantPolicyMode,
+  saveTenantSector,
+  saveTenantReview,
+  loadTenantReviews,
   buildRiskReport,
   riskReportToJson,
   riskReportToText,
@@ -192,14 +211,20 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         'Signed override token returned by shield.override_block when a human accepted the risk on an overridable BLOCK. ' +
         'Single-use: verified against this exact (tenant, rule, args) and burned on success.',
       ),
+      capability_token: z.string().optional().describe(
+        'P1-18: scoped, single-use capability token (from shield.issue_capability_token) authorizing one exact ' +
+        '(tenant, toolName, args) high-risk connector call. Required to execute DESTRUCTIVE / EXTERNAL_SIDE_EFFECT ' +
+        'connectors when capability-token enforcement is enabled (JAK_SHIELD_ENFORCE_CAP_TOKENS=1). Verified + burned on success.',
+      ),
     }),
     async handler(input) {
-      const { tool_name, args, context, approval_grant, override_token } = input as {
+      const { tool_name, args, context, approval_grant, override_token, capability_token } = input as {
         tool_name: string;
         args: Record<string, unknown>;
         context?: Record<string, string>;
         approval_grant?: ApprovalGrant;
         override_token?: string;
+        capability_token?: string;
       };
       const ctx = makeContext(ctxFrom(context));
       const { decision, result } = await evaluateAndMaybeExecute(
@@ -207,6 +232,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         {
           ...(approval_grant ? { approvalGrant: approval_grant } : {}),
           ...(override_token ? { overrideToken: override_token } : {}),
+          ...(capability_token ? { capabilityToken: capability_token } : {}),
         },
       );
       return { decision: decisionToJson(decision), result };
@@ -822,9 +848,18 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
+      // P1-20: load watchlists / policy mode / sector scoped to the caller's
+      // tenant (base tenant falls back to the sync cache — unchanged for stdio).
+      const tid = storeTenant(ctx);
+      const [watchlists, policyMode, sector] = await Promise.all([
+        loadTenantWatchlists(tid),
+        loadTenantPolicyMode(tid),
+        loadTenantSector(tid),
+      ]);
       const riskCase = await scan(artifactFrom(i.artifact), {
-        watchlists: getWatchlists(),
-        policyMode: getCurrentPolicyMode(),
+        watchlists,
+        policyMode,
+        sector: sector !== 'general' ? sector : undefined,
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
         corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
@@ -839,10 +874,17 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
+      const tid = storeTenant(ctx);
+      const [watchlists, policyMode, sector] = await Promise.all([
+        loadTenantWatchlists(tid),
+        loadTenantPolicyMode(tid),
+        loadTenantSector(tid),
+      ]);
       const riskCase = await scan(artifactFrom(i.artifact), {
         packs: ['tender-risk'],
-        watchlists: getWatchlists(),
-        policyMode: getCurrentPolicyMode(),
+        watchlists,
+        policyMode,
+        sector: sector !== 'general' ? sector : undefined,
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
         corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
@@ -857,10 +899,17 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
+      const tid = storeTenant(ctx);
+      const [watchlists, policyMode, sector] = await Promise.all([
+        loadTenantWatchlists(tid),
+        loadTenantPolicyMode(tid),
+        loadTenantSector(tid),
+      ]);
       const riskCase = await scan(artifactFrom(i.artifact), {
         packs: ['code-risk'],
-        watchlists: getWatchlists(),
-        policyMode: getCurrentPolicyMode(),
+        watchlists,
+        policyMode,
+        sector: sector !== 'general' ? sector : undefined,
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
         corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
@@ -875,10 +924,17 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
+      const tid = storeTenant(ctx);
+      const [watchlists, policyMode, sector] = await Promise.all([
+        loadTenantWatchlists(tid),
+        loadTenantPolicyMode(tid),
+        loadTenantSector(tid),
+      ]);
       const riskCase = await scan(artifactFrom(i.artifact), {
         packs: ['url-risk'],
-        watchlists: getWatchlists(),
-        policyMode: getCurrentPolicyMode(),
+        watchlists,
+        policyMode,
+        sector: sector !== 'general' ? sector : undefined,
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
         corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
@@ -893,9 +949,16 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { artifact: Parameters<typeof artifactFrom>[0]; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
+      const tid = storeTenant(ctx);
+      const [watchlists, policyMode, sector] = await Promise.all([
+        loadTenantWatchlists(tid),
+        loadTenantPolicyMode(tid),
+        loadTenantSector(tid),
+      ]);
       const riskCase = await scan(artifactFrom(i.artifact), {
-        watchlists: getWatchlists(),
-        policyMode: getCurrentPolicyMode(),
+        watchlists,
+        policyMode,
+        sector: sector !== 'general' ? sector : undefined,
         tenantId: ctx.tenantId,
         registry: rdapEnabled() ? getRdapProvider() : undefined,
         corporateRegistry: getActiveCorporateRegistryProvider() ?? undefined,
@@ -918,6 +981,9 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         provenance: riskCase.provenance,
         signature: riskCase.signature,
         signature_valid: verifyRiskCaseSignature(riskCase),
+        // P1-19: the findings hash bound into the signature — a reader can
+        // recompute it from the findings above and confirm coverage.
+        findings_hash: riskCase.findingsHash,
       };
     },
   },
@@ -931,12 +997,16 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     }),
     async handler(input) {
       const i = input as { mode: PolicyMode; context?: Record<string, string> };
-      const cfg = setCurrentPolicyMode(i.mode);
-      // Await the durable write so a CLI exit right after this call is safe.
-      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      const ctx = makeContext(ctxFrom(i.context));
+      const tid = storeTenant(ctx);
+      // P1-20: write the active policy mode scoped to the caller's tenant. The
+      // base tenant (stdio / local / default) writes the sync cache — unchanged.
+      // saveTenantPolicyMode awaits the durable write itself (no separate flush).
+      await saveTenantPolicyMode(i.mode, tid);
+      const cfg = resolvePolicyMode(i.mode);
       try {
         await getAuditLogger().log({
-          tenantId: makeContext(ctxFrom(i.context)).tenantId,
+          tenantId: ctx.tenantId,
           action: AuditAction.POLICY_DECISION,
           severity: AuditSeverity.INFO,
           resource: `policy-mode:${i.mode}`,
@@ -956,11 +1026,14 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     }),
     async handler(input) {
       const i = input as { sector: Sector; context?: Record<string, string> };
-      const preset = setCurrentSector(i.sector);
-      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      const ctx = makeContext(ctxFrom(i.context));
+      const tid = storeTenant(ctx);
+      // P1-20: write the active sector scoped to the caller's tenant.
+      await saveTenantSector(i.sector, tid);
+      const preset = resolveSectorPreset(i.sector);
       try {
         await getAuditLogger().log({
-          tenantId: makeContext(ctxFrom(i.context)).tenantId,
+          tenantId: ctx.tenantId,
           action: AuditAction.POLICY_DECISION,
           severity: AuditSeverity.INFO,
           resource: `sector:${i.sector}`,
@@ -982,8 +1055,10 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     inputSchema: z.object({ context: ContextSchema }),
     async handler(input) {
       const i = input as { context?: Record<string, string> };
-      void makeContext(ctxFrom(i.context));
-      return { ok: true, ...resolveSectorPreset(getCurrentSector()), available_sectors: SECTORS };
+      const ctx = makeContext(ctxFrom(i.context));
+      // P1-20: read the active sector scoped to the caller's tenant.
+      const sector = await loadTenantSector(storeTenant(ctx));
+      return { ok: true, ...resolveSectorPreset(sector), available_sectors: SECTORS };
     },
   },
   {
@@ -998,8 +1073,21 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { list: keyof Watchlists; values: string[]; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      addToWatchlist(i.list, i.values);
-      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      // P1-20: add to the watchlist scoped to the caller's tenant. The base
+      // tenant uses the global addToWatchlist (sync cache + flush) — unchanged.
+      // A real tenant loads its lists, merges, and writes back through the
+      // per-tenant helper (which normalizes: lowercase + dedupe, payment
+      // accounts kept verbatim — identical to addToWatchlist's normalization).
+      const tid = storeTenant(ctx);
+      if (tid === undefined) {
+        addToWatchlist(i.list, i.values);
+        try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      } else {
+        const lists = await loadTenantWatchlists(tid);
+        const merged: Watchlists = { ...lists, [i.list]: [...lists[i.list], ...i.values] };
+        await saveTenantWatchlists(merged, tid);
+      }
+      const current = (await loadTenantWatchlists(tid))[i.list];
       try {
         await getAuditLogger().log({
           tenantId: ctx.tenantId,
@@ -1009,7 +1097,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
           details: { added: i.values.length, values: i.values },
         });
       } catch { /* audit failures shouldn't block the response */ }
-      return { ok: true, list: i.list, current: getWatchlists()[i.list] };
+      return { ok: true, list: i.list, current };
     },
   },
   {
@@ -1039,7 +1127,9 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
         note: signatureValid ? 'Case signature verified.' : 'WARNING: case signature did not verify — artifact may have been tampered with.',
         createdAtISO: new Date().toISOString(),
       };
-      try { await getSettingsStore().saveReview(review); } catch { /* sink failures are logged in store.ts */ }
+      // P1-20: persist the review scoped to the caller's tenant (base tenant
+      // passes undefined, matching the prior getSettingsStore().saveReview()).
+      try { await saveTenantReview(review, storeTenant(ctx)); } catch { /* sink failures are logged in store.ts */ }
       try {
         await getAuditLogger().log({
           tenantId: ctx.tenantId,
@@ -1070,10 +1160,11 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     }),
     async handler(input) {
       const i = input as { risk_case: RiskCase; format: 'json' | 'text'; context?: Record<string, string> };
-      // Attach any persisted human reviews linked to this case.
+      const ctx = makeContext(ctxFrom(i.context));
+      // P1-20: attach persisted human reviews scoped to the caller's tenant.
       let reviews: RiskCaseReview[] = [];
       try {
-        const all = await getSettingsStore().loadReviews();
+        const all = await loadTenantReviews(storeTenant(ctx));
         reviews = all.filter((r) => r.caseId === i.risk_case.caseId);
       } catch { /* no durable store — reviews optional */ }
       const report = buildRiskReport(i.risk_case, { reviews });

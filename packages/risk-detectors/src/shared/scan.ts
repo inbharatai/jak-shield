@@ -152,7 +152,13 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
   // `general`; else fall back to the policy mode. A sector preset IS a
   // `PolicyModeConfig` (it extends one), so it drives aggregation directly. An
   // advanced `policyConfig` override still wins over everything.
-  const cachedSector = getCurrentSector();
+  //
+  // P1-20: in multi-tenant mode (a `tenantId` is present) the process-wide
+  // cached sector is NOT consulted — it is a single-tenant (stdio / CLI)
+  // convenience, and falling back to it would leak one tenant's sector to
+  // another. Per-tenant sector must arrive via `options.sector` (the MCP scan
+  // handlers load it per tenant); with no tenant it behaves exactly as before.
+  const cachedSector = options.tenantId ? undefined : getCurrentSector();
   const sector: Sector | undefined =
     options.sector ?? (cachedSector !== 'general' ? cachedSector : undefined);
   const sectorPreset = sector ? resolveSectorPreset(sector) : null;

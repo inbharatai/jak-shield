@@ -26,13 +26,16 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const DEV_DEFAULT = 'dev-decision-hmac';
 
+/** P1-22: the general audit hash chain prefers its own signing key
+ *  (`JAK_SHIELD_AUDIT_HMAC`), distinct from the decision stream, then falls
+ *  back to the shared secret for single-secret installs (back-compat). */
 function currentSecret(): Buffer {
-  const env = process.env.JAK_SHIELD_DECISION_HMAC ?? process.env.JAK_SHIELD_JWT_SECRET ?? DEV_DEFAULT;
+  const env = process.env.JAK_SHIELD_AUDIT_HMAC ?? process.env.JAK_SHIELD_DECISION_HMAC ?? process.env.JAK_SHIELD_JWT_SECRET ?? DEV_DEFAULT;
   return Buffer.from(env, 'utf8');
 }
 
 function previousSecret(): Buffer | null {
-  const env = process.env.JAK_SHIELD_DECISION_HMAC_PREVIOUS;
+  const env = process.env.JAK_SHIELD_AUDIT_HMAC_PREVIOUS ?? process.env.JAK_SHIELD_DECISION_HMAC_PREVIOUS;
   return env ? Buffer.from(env, 'utf8') : null;
 }
 
