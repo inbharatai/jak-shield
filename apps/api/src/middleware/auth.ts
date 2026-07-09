@@ -60,7 +60,7 @@ export async function resolveAuth(req: FastifyRequest, reply: FastifyReply): Pro
       req.auth = {
         kind: 'apiKey',
         tenantId: v.tenantId,
-        role: UserRole.OPERATOR,
+        role: v.role ?? UserRole.END_USER,
         scopes: v.scopes,
         apiKeyId: v.apiKeyId,
       };
@@ -111,7 +111,7 @@ export async function optionalAuth(req: FastifyRequest): Promise<void> {
       req.auth = {
         kind: 'apiKey',
         tenantId: v.tenantId,
-        role: UserRole.OPERATOR,
+        role: v.role ?? UserRole.END_USER,
         scopes: v.scopes,
         apiKeyId: v.apiKeyId,
       };

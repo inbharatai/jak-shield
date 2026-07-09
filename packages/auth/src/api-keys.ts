@@ -4,6 +4,7 @@ import { UserRole } from '@jak-shield/shared';
 
 export type ApiKeyScope =
   | 'mcp:invoke'
+  | 'tools:execute'
   | 'approvals:read'
   | 'approvals:decide'
   | 'audit:read'
@@ -12,6 +13,7 @@ export type ApiKeyScope =
 
 export const ALL_SCOPES: ApiKeyScope[] = [
   'mcp:invoke',
+  'tools:execute',
   'approvals:read',
   'approvals:decide',
   'audit:read',

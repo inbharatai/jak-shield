@@ -4,7 +4,8 @@ import { decisionToJson, type ApprovalGrant } from '@jak-shield/core';
 import { detectInjectionV2, detectInjectionV2WithBooster, getProtectAiBooster, injectionBoosterEnabled, sanitizeToolOutput } from '@jak-shield/prompt-shield';
 import { detectPIIv2, detectPIIv2WithNer, detectPIIDeep, detectSecrets, getPresidioNerProvider, piiNerEnabled, redactPII } from '@jak-shield/dlp';
 import { evaluateRegulatoryHints } from '@jak-shield/policy-engine';
-import { resolveAuth } from '../middleware/auth.js';
+import { hasScope, type ApiKeyScope } from '@jak-shield/auth';
+import { resolveAuth, requireScope } from '../middleware/auth.js';
 
 export const evaluateRoutes: FastifyPluginAsync = async (app) => {
   /**
@@ -30,7 +31,7 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
    * high-risk connector call. Required to execute DESTRUCTIVE / EXTERNAL_SIDE_EFFECT
    * connectors when capability-token enforcement is ON (the production default).
    */
-  app.post('/', { preHandler: resolveAuth }, async (req) => {
+  app.post('/', { preHandler: [resolveAuth, requireScope('mcp:invoke')] }, async (req, reply) => {
     const body = req.body as {
       tool_name: string;
       args?: Record<string, unknown>;
@@ -40,6 +41,17 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
       override_token?: string;
       capability_token?: string;
     };
+    // Review item 6: an API key that may EVALUATE (mcp:invoke, enforced above)
+    // must additionally hold `tools:execute` to actually RUN a connector
+    // (execute:true). This splits evaluation (read-only decision) from
+    // execution (side-effecting) at the scope level, so a key scoped to
+    // decision-only cannot execute. Sessions are governed by the RBAC role
+    // gate downstream, not by API-key scopes (requireScope is a no-op for
+    // sessions), so this check applies to API keys only.
+    const EXECUTE_SCOPE: ApiKeyScope = 'tools:execute';
+    if (body.execute === true && req.auth!.kind === 'apiKey' && !hasScope((req.auth!.scopes ?? []) as ApiKeyScope[], EXECUTE_SCOPE)) {
+      return reply.code(403).send({ error: 'forbidden', requiredScope: EXECUTE_SCOPE });
+    }
     // Identity comes from auth, not the body. Body context may still supply
     // agentId/sessionId/clientName/requestId — never tenantId/role/userId.
     const ctx = makeContext({

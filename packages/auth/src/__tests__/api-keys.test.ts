@@ -48,8 +48,12 @@ describe('api-key scopes (hasScope)', () => {
   });
 
   it('ALL_SCOPES is the full documented set (no silent scope additions/removals)', () => {
+    // Review item 6: `tools:execute` splits evaluation (mcp:invoke) from
+    // execution at the scope level, so a decision-only key cannot run a
+    // connector.
     expect(ALL_SCOPES).toEqual([
       'mcp:invoke',
+      'tools:execute',
       'approvals:read',
       'approvals:decide',
       'audit:read',
