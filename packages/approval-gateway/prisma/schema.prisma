@@ -29,6 +29,7 @@ model Tenant {
   sectorSetting        SectorSetting?
   securityLevelSetting SecurityLevelSetting?
   riskCaseReviews      RiskCaseReview[]
+  burnedTokens         BurnedCapabilityToken[]
 }
 
 model User {
@@ -85,6 +86,8 @@ model ApprovalRequest {
   argsHash     String?
   /// Set when an approval grant is consumed to execute the call. Single-use enforcement.
   consumedAt   DateTime?
+  /// API key that created the request (for separation-of-duties: requester cannot approve their own request).
+  requestedByApiKeyId String?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -103,6 +106,10 @@ model AuditLogEntry {
   resource  String?
   details   Json
   timestamp DateTime @default(now())
+  /// Per-tenant hash-chain link to the previous audit entry (null = genesis for this tenant).
+  prevHash  String?
+  /// HMAC hash of this entry (binds tenantId+action+details+prevHash under the audit signing key).
+  hash      String?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -269,11 +276,34 @@ model SectorSetting {
 /// floodgate is closed, the lockdown MUST survive the restart rather than
 /// silently lifting. `prisma db push` is the deploy step for hosted deploys.
 model SecurityLevelSetting {
-  tenantId  String   @id
-  level     String   // normal | strict | paranoid | floodgate
-  updatedAt DateTime @updatedAt
+  tenantId     String   @id
+  level        String   // normal | strict | paranoid | floodgate
+  /// Full per-tenant security state so a Floodgate lockdown survives restart and
+  /// is hydrated lazily on first resolve (see resolveTenant in security-level.ts).
+  reason       String?
+  actor        String?
+  enteredAt    DateTime?
+  blockedCount Int      @default(0)
+  auditSeq     Int      @default(0)
+  version      Int      @default(1)
+  updatedAt    DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// Single-use capability-token burn ledger (durable replacement for the in-memory
+/// BURNED Map). A unique jti insert fails on replay → consumeOnce returns false.
+/// Backs TokenConsumptionStore for hosted deployments; pruned by expiresAt.
+model BurnedCapabilityToken {
+  jti        String   @id
+  tenantId   String
+  expiresAt  DateTime
+  consumedAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([expiresAt])
 }
 
 /// Human-review records opened against previously-scanned RiskCases
