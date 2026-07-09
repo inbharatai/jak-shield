@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { ToolRiskClass } from '@jak-shield/shared';
 import type { ToolExecutionResult } from '@jak-shield/shared';
-import { ConnectorNotConfiguredError, getConnectorCredential } from '@jak-shield/core';
+import { ConnectorNotConfiguredError, getActiveTenantId, getConnectorCredential } from '@jak-shield/core';
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -27,10 +28,24 @@ function getConfig(): GDriveConfig {
   return cfg;
 }
 
-let token: { value: string; expiresAt: number } | null = null;
+// Per-tenant OAuth access-token cache (review item 1). The old module-global
+// `token` was keyed on nothing tenant-specific, so tenant B could receive
+// tenant A's cached access token. Now keyed by tenant + hash(clientId+refreshToken),
+// and the lookup happens AFTER getConfig() so the key reflects the credentials
+// in use (rotation invalidates the prior entry).
+const tokenCache = new Map<string, { value: string; expiresAt: number }>();
+
+function tokenCacheKey(c: GDriveConfig): string {
+  const tenantId = getActiveTenantId() ?? 'local';
+  const credHash = createHash('sha256').update(`${c.clientId}:${c.refreshToken}`).digest('hex').slice(0, 8);
+  return `${tenantId}:gdrive:${credHash}`;
+}
+
 async function getToken(): Promise<string> {
-  if (token && token.expiresAt > Date.now() + 30_000) return token.value;
   const c = getConfig();
+  const key = tokenCacheKey(c);
+  const cached = tokenCache.get(key);
+  if (cached && cached.expiresAt > Date.now() + 30_000) return cached.value;
   const res = await fetch(TOKEN_URL, {
     method: 'POST',
     body: new URLSearchParams({
@@ -42,8 +57,8 @@ async function getToken(): Promise<string> {
   });
   if (!res.ok) throw new Error(`gdrive token refresh failed: ${res.status}`);
   const j = (await res.json()) as { access_token: string; expires_in: number };
-  token = { value: j.access_token, expiresAt: Date.now() + j.expires_in * 1000 };
-  return token.value;
+  tokenCache.set(key, { value: j.access_token, expiresAt: Date.now() + j.expires_in * 1000 });
+  return j.access_token;
 }
 
 const listTool: ConnectorTool = {

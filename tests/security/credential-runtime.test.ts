@@ -59,14 +59,20 @@ describe('P0-8 credential runtime — scope resolution', () => {
     expect(hasCredentialScope()).toBe(false);
   });
 
-  it('names absent from the scope still fall back to process.env', async () => {
+  it('names absent from an ACTIVE scope do NOT fall back to process.env (review item 2 — hosted-tenant isolation)', async () => {
+    // A hosted tenant has an active credential scope but has not stored
+    // GITHUB_TOKEN. It must NOT silently reuse the platform operator's
+    // process-wide GITHUB_TOKEN — that would be a cross-tenant authorization
+    // leak. getConnectorCredential returns undefined so the connector reports
+    // connector_not_configured instead. (This corrects the prior test, which
+    // asserted the insecure fallback as a feature.)
     process.env.GITHUB_TOKEN = 'gh-env';
     const seen = await withCredentialScope(new Map([['SLACK_BOT_TOKEN', 'slack-scoped']]), async () => ({
       slack: getConnectorCredential('SLACK_BOT_TOKEN'),
       github: getConnectorCredential('GITHUB_TOKEN'),
     }));
     expect(seen.slack).toBe('slack-scoped');
-    expect(seen.github).toBe('gh-env');
+    expect(seen.github).toBeUndefined();
   });
 
   it('the credential runtime does NOT mutate process.env (the leak vector withTenantCredentials replaced)', async () => {

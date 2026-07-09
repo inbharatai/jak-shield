@@ -1,4 +1,4 @@
-import { encryptString, decryptString, isFieldEncryptionEnabled, withCredentialScope } from '@jak-shield/core';
+import { encryptString, decryptString, isFieldEncryptionEnabled, withCredentialScope, withTenantId } from '@jak-shield/core';
 import { getPrisma } from '@jak-shield/approval-gateway';
 
 /**
@@ -73,5 +73,9 @@ export async function withTenantCredentials<T>(tenantId: string, names: string[]
     const val = await getCredential(tenantId, name);
     if (val != null) creds.set(name, val);
   }
-  return withCredentialScope(creds, fn);
+  // Bind the tenant id on the same async chain as the credential scope so
+  // connectors (gmail/gdrive OAuth token caches) can key their caches by tenant
+  // via getActiveTenantId() — tenant A's cached access token is never returned
+  // to tenant B (review item 1).
+  return withTenantId(tenantId, () => withCredentialScope(creds, fn));
 }

@@ -1,5 +1,5 @@
 /**
- * Per-tenant connector credential runtime (P0-8).
+ * Per-tenant connector credential runtime (P0-8) + token-cache tenant keying.
  *
  * Connectors (slack / github / gmail / …) need per-tenant secrets: tenant A's
  * `SLACK_BOT_TOKEN` is not tenant B's. The old `withTenantCredentials` in
@@ -16,19 +16,26 @@
  *     scopes are isolated — each async chain sees its own map.
  *   - `getConnectorCredential(name)` is what connectors call instead of
  *     `process.env[name]`. It returns the scoped value when inside a
- *     `withCredentialScope`, falling back to `process.env[name]` when there is
- *     no scope (local / CLI mode, where secrets legitimately live in the
- *     process environment).
+ *     `withCredentialScope`. When there is NO scope (local / CLI mode, where
+ *     secrets legitimately live in the process environment) it falls back to
+ *     `process.env[name]`. When a scope IS active but does not contain `name`,
+ *     it returns `undefined` — it does NOT fall back to `process.env`. That is
+ *     the hosted-tenant isolation guarantee: a tenant that has not configured a
+ *     secret cannot silently use the platform operator's process-wide secret.
  *
- * The fallback keeps single-tenant local mode byte-identical: a developer with
- * `SLACK_BOT_TOKEN` in their shell still works, because the connectors resolve
- * the same name and find it in `process.env`.
+ * Token-cache tenant keying (review item 1): OAuth connectors (gmail, gdrive)
+ * cache access tokens. Those caches MUST be keyed by tenant + credentials so
+ * tenant B never receives tenant A's cached token. `withTenantId` binds the
+ * active tenant id on the same async chain as the credential scope, and
+ * `getActiveTenantId()` lets connectors include it in their cache key. In local
+ * mode (no scope, no tenant id) the key falls back to `"local"`.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 type CredentialScope = Map<string, string>;
 
 const credentialStore = new AsyncLocalStorage<CredentialScope>();
+const tenantIdStore = new AsyncLocalStorage<string>();
 
 /**
  * Run `fn` with `creds` as the active per-tenant credential scope. Connectors
@@ -41,18 +48,46 @@ export async function withCredentialScope<T>(creds: CredentialScope, fn: () => P
 }
 
 /**
- * Resolve a connector credential by name. Returns the per-tenant scoped value
- * when inside a `withCredentialScope`, else `process.env[name]` (local / CLI).
+ * Run `fn` with `tenantId` bound as the active tenant on this async chain.
+ * Used together with `withCredentialScope` (typically via `withTenantCredentials`)
+ * so connectors can derive a tenant-scoped token-cache key via `getActiveTenantId()`
+ * and never hand tenant A's cached OAuth token to tenant B. The tenant id lives
+ * on the SAME async chain as the credential scope, so concurrent tenants are
+ * isolated.
+ */
+export async function withTenantId<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
+  return tenantIdStore.run(tenantId, fn);
+}
+
+/**
+ * Resolve a connector credential by name.
+ *
+ * - Inside a `withCredentialScope`: return the scoped value, or `undefined` if
+ *   the scope does not contain `name`. There is NO `process.env` fallback inside
+ *   an active scope — a hosted tenant that has not configured a secret cannot
+ *   silently reuse the platform operator's process-wide secret (review item 2).
+ * - Outside any scope (local / CLI mode): return `process.env[name]`.
+ *
  * Connectors MUST use this instead of reading `process.env` directly so
  * concurrent tenants do not cross-leak secrets.
  */
 export function getConnectorCredential(name: string): string | undefined {
   const scope = credentialStore.getStore();
-  if (scope && scope.has(name)) return scope.get(name);
+  if (scope) return scope.get(name);
   return process.env[name];
 }
 
 /** Whether a per-tenant credential scope is active on this async chain. */
 export function hasCredentialScope(): boolean {
   return credentialStore.getStore() !== undefined;
+}
+
+/**
+ * The tenant id bound on this async chain (via `withTenantId`), or `undefined`
+ * in local / CLI mode. Connectors use this to key per-tenant caches (e.g. the
+ * Gmail/Drive OAuth access-token cache) so tenant A's cached token is never
+ * returned to tenant B.
+ */
+export function getActiveTenantId(): string | undefined {
+  return tenantIdStore.getStore();
 }

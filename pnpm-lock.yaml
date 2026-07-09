@@ -425,6 +425,9 @@ importers:
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
+      vitest:
+        specifier: ^3.2.6
+        version: 3.2.6(@types/debug@4.1.13)(@types/node@24.13.2)(jiti@2.7.0)
 
   packages/connectors/github:
     dependencies:
@@ -457,6 +460,9 @@ importers:
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
+      vitest:
+        specifier: ^3.2.6
+        version: 3.2.6(@types/debug@4.1.13)(@types/node@24.13.2)(jiti@2.7.0)
 
   packages/connectors/http:
     dependencies:
@@ -568,6 +574,9 @@ importers:
       '@jak-shield/connectors-registry':
         specifier: workspace:*
         version: link:../registry
+      '@jak-shield/core':
+        specifier: workspace:*
+        version: link:../../core
       '@jak-shield/shared':
         specifier: workspace:*
         version: link:../../shared
