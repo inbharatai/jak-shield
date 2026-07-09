@@ -23,6 +23,7 @@
  * response shapes.
  */
 import type { ToolExecutionResult } from '@jak-shield/shared';
+import { getConnectorCredential } from '@jak-shield/core';
 
 export type SocialNetwork = 'twitter' | 'linkedin' | 'facebook' | 'instagram';
 
@@ -61,14 +62,30 @@ async function timedFetch(
   }
 }
 
-/** Read a required env var; return null when unset/empty (honest not-configured). */
+/**
+ * Resolve a per-tenant connector credential by name (review item 3). Secrets
+ * (access tokens, page ids, author URNs) MUST come through the credential
+ * runtime so a hosted tenant uses ITS OWN stored social credentials, not the
+ * platform operator's process-wide `process.env` secret. Returns null when
+ * unset/empty (honest not-configured).
+ */
+function cred(name: string): string | null {
+  const v = getConnectorCredential(name);
+  return v && v.trim() ? v.trim() : null;
+}
+
+/**
+ * Read a non-secret configuration default (API version strings) directly from
+ * `process.env`. These are not tenant-scoped secrets — they are operator
+ * configuration that is identical across tenants on a given deployment.
+ */
 function env(name: string): string | null {
   const v = process.env[name];
   return v && v.trim() ? v.trim() : null;
 }
 
 async function publishTwitter(text: string, fetchImpl: typeof globalThis.fetch, timeoutMs: number): Promise<PublishResult> {
-  const token = env('SOCIAL_TWITTER_ACCESS_TOKEN');
+  const token = cred('SOCIAL_TWITTER_ACCESS_TOKEN');
   if (!token) return notConfigured('twitter', 'SOCIAL_TWITTER_ACCESS_TOKEN');
   try {
     const res = await timedFetch(fetchImpl, 'https://api.x.com/2/tweets', {
@@ -88,8 +105,8 @@ async function publishTwitter(text: string, fetchImpl: typeof globalThis.fetch, 
 }
 
 async function publishLinkedIn(text: string, fetchImpl: typeof globalThis.fetch, timeoutMs: number): Promise<PublishResult> {
-  const token = env('SOCIAL_LINKEDIN_ACCESS_TOKEN');
-  const author = env('SOCIAL_LINKEDIN_AUTHOR_URN');
+  const token = cred('SOCIAL_LINKEDIN_ACCESS_TOKEN');
+  const author = cred('SOCIAL_LINKEDIN_AUTHOR_URN');
   if (!token || !author) return notConfigured('linkedin', 'SOCIAL_LINKEDIN_ACCESS_TOKEN + SOCIAL_LINKEDIN_AUTHOR_URN');
   const version = env('SOCIAL_LINKEDIN_VERSION') ?? '202511';
   try {
@@ -120,8 +137,8 @@ async function publishLinkedIn(text: string, fetchImpl: typeof globalThis.fetch,
 }
 
 async function publishFacebook(text: string, fetchImpl: typeof globalThis.fetch, timeoutMs: number): Promise<PublishResult> {
-  const pageId = env('SOCIAL_FACEBOOK_PAGE_ID');
-  const token = env('SOCIAL_FACEBOOK_PAGE_ACCESS_TOKEN');
+  const pageId = cred('SOCIAL_FACEBOOK_PAGE_ID');
+  const token = cred('SOCIAL_FACEBOOK_PAGE_ACCESS_TOKEN');
   if (!pageId || !token) return notConfigured('facebook', 'SOCIAL_FACEBOOK_PAGE_ID + SOCIAL_FACEBOOK_PAGE_ACCESS_TOKEN');
   const apiVersion = env('SOCIAL_FACEBOOK_API_VERSION') ?? 'v21.0';
   try {

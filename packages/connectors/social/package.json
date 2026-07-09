@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@jak-shield/shared": "workspace:*",
+    "@jak-shield/core": "workspace:*",
     "@jak-shield/connectors-registry": "workspace:*"
   },
   "devDependencies": {

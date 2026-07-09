@@ -107,6 +107,17 @@ const CONNECTOR_REQUIRED_ENV: Record<string, string[]> = {
   'slack.send_message': ['SLACK_BOT_TOKEN'],
   'sms.send': ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM_NUMBER'],
   'gdrive.list': ['GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GDRIVE_REFRESH_TOKEN'],
+  // Social publishing (review item 3): all networks the draft can target, so
+  // withTenantCredentials loads whichever the tenant has stored. The publisher
+  // resolves each per-tenant via getConnectorCredential — never process.env —
+  // so a hosted tenant publishes with ITS OWN credentials.
+  'social.publish_with_approval': [
+    'SOCIAL_TWITTER_ACCESS_TOKEN',
+    'SOCIAL_LINKEDIN_ACCESS_TOKEN',
+    'SOCIAL_LINKEDIN_AUTHOR_URN',
+    'SOCIAL_FACEBOOK_PAGE_ID',
+    'SOCIAL_FACEBOOK_PAGE_ACCESS_TOKEN',
+  ],
 };
 
 function envFor(toolName: string): string[] {
