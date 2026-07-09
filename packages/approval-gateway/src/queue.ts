@@ -39,10 +39,29 @@ export interface ApprovalQueue {
   decide(input: DecideApprovalInput): Promise<ApprovalRecord>;
   expireStale(): Promise<number>;
   /**
-   * Mark an APPROVED request as consumed by a successful execution. Enforces
-   * single-use approval grants: a second execute attempt with the same
-   * approvalId is rejected because `consumedAt` is already set. Throws if the
-   * approval is missing or not in the APPROVED state.
+   * Atomically mark an APPROVED request as consumed by a successful execution,
+   * enforcing single-use approval grants. The atomicity closes the TOCTOU gap
+   * between a pre-check read of `consumedAt` and the write: N concurrent callers
+   * racing to consume the same grant must result in EXACTLY ONE winner; the rest
+   * throw `ApprovalAlreadyConsumedError` (fail closed — covers already-consumed,
+   * wrong-tenant, and not-approved, since the conditional update matches only
+   * an APPROVED, unconsumed row in `tenantId`).
+   *
+   * `tenantId` is REQUIRED (review item 7): a consume for tenant B on tenant A's
+   * approval must fail closed, not silently consume another tenant's grant.
    */
-  consume(id: string): Promise<ApprovalRecord>;
+  consume(id: string, tenantId: string): Promise<ApprovalRecord>;
+}
+
+/**
+ * Thrown by `consume()` when the conditional single-use update matched zero
+ * rows — i.e. the approval is missing, belongs to another tenant, is not
+ * APPROVED, or was already consumed by a concurrent winner. Callers should
+ * treat this as a single-use-replay rejection (block, do not crash).
+ */
+export class ApprovalAlreadyConsumedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApprovalAlreadyConsumedError';
+  }
 }

@@ -2,6 +2,7 @@ import { ApprovalStatus } from '@jak-shield/shared';
 import type { ApprovalRecord } from '@jak-shield/shared';
 import { newApprovalId } from '@jak-shield/core';
 import type { ApprovalQueue, CreateApprovalInput, DecideApprovalInput } from './queue.js';
+import { ApprovalAlreadyConsumedError } from './queue.js';
 import { getPrisma } from './client.js';
 
 const DEFAULT_TTL_SEC = Number(process.env.SHIELD_APPROVAL_TTL_SEC ?? 60 * 60 * 24);
@@ -73,20 +74,38 @@ export class PrismaApprovalQueue implements ApprovalQueue {
     return result.count;
   }
 
-  async consume(id: string): Promise<ApprovalRecord> {
-    const existing = await this.prisma.approvalRequest.findUnique({ where: { id } });
-    if (!existing) throw new Error(`Approval not found: ${id}`);
-    if (existing.status !== ApprovalStatus.APPROVED) {
-      throw new Error(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
-    }
-    if (existing.consumedAt) {
-      throw new Error(`Approval ${id} already consumed at ${existing.consumedAt.toISOString()} — single-use grant replay rejected`);
-    }
-    const updated = await this.prisma.approvalRequest.update({
-      where: { id },
-      data: { consumedAt: new Date() },
+  /**
+   * Atomic single-statement CAS (review item 7): the conditional `updateMany`
+   * flips `consumedAt` from null→now ONLY when the row is APPROVED, belongs to
+   * `tenantId`, and is not yet consumed. Exactly one of N concurrent callers
+   * gets count===1 (the winner); all others get count===0 → fail closed.
+   *
+   * This closes the TOCTOU between the pre-check read of `consumedAt` in
+   * evaluate.ts and the write: two requests that both observed an
+   * unconsumed APPROVED grant can no longer both consume it — the database
+   * row-level atomic update is the single source of truth.
+   */
+  async consume(id: string, tenantId: string): Promise<ApprovalRecord> {
+    const now = new Date();
+    const result = await this.prisma.approvalRequest.updateMany({
+      where: { id, tenantId, status: ApprovalStatus.APPROVED, consumedAt: null },
+      data: { consumedAt: now },
     });
-    return toRecord(updated);
+    if (result.count !== 1) {
+      // Re-read for a precise message, but the single-use guarantee holds
+      // regardless of which branch we take — every non-winner path fails closed.
+      const row = await this.prisma.approvalRequest.findUnique({ where: { id } });
+      if (!row) throw new ApprovalAlreadyConsumedError(`Approval not found: ${id}`);
+      if (row.tenantId !== tenantId) {
+        throw new ApprovalAlreadyConsumedError(`Approval ${id} not found for tenant ${tenantId}`);
+      }
+      if (row.status !== ApprovalStatus.APPROVED) {
+        throw new ApprovalAlreadyConsumedError(`Approval ${id} is ${row.status}, not APPROVED — cannot consume`);
+      }
+      throw new ApprovalAlreadyConsumedError(`Approval ${id} already consumed — single-use grant replay rejected`);
+    }
+    const row = await this.prisma.approvalRequest.findUnique({ where: { id } });
+    return toRecord(row!);
   }
 }
 

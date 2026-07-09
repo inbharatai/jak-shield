@@ -23,6 +23,7 @@ import type { ApprovalRecord } from '@jak-shield/shared';
 import { newApprovalId } from '@jak-shield/core';
 import { createLogger } from '@jak-shield/shared';
 import type { ApprovalQueue, CreateApprovalInput, DecideApprovalInput } from './queue.js';
+import { ApprovalAlreadyConsumedError } from './queue.js';
 
 const log = createLogger('approval-gateway:file-queue');
 
@@ -37,6 +38,25 @@ export class JsonFileApprovalQueue implements ApprovalQueue {
   readonly name = 'json-file';
   private readonly path: string;
   private cache: FileShape | null = null;
+  /**
+   * In-process RMW serialization for `consume()` (review item 7). The file
+   * queue is the single-process desktop install (one Electron app), so there
+   * is no cross-process contender for the JSON file; the race that matters is
+   * two concurrent `consume()` calls in THIS process both reading an
+   * unconsumed APPROVED record and both writing `consumedAt`. This promise
+   * chain serializes the read-check-write so exactly one wins. Cross-process
+   * safety would need `proper-lockfile`; intentionally not added (no dep) —
+   * the desktop product is single-process.
+   */
+  private chain: Promise<unknown> = Promise.resolve();
+  private runSerialized<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(task, task);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run as Promise<T>;
+  }
 
   constructor(filePath: string) {
     this.path = resolvePath(filePath);
@@ -150,21 +170,33 @@ export class JsonFileApprovalQueue implements ApprovalQueue {
     return count;
   }
 
-  async consume(id: string): Promise<ApprovalRecord> {
-    const shape = await this.read();
-    const idx = shape.records.findIndex((r) => r.id === id);
-    if (idx === -1) throw new Error(`Approval not found: ${id}`);
-    const existing = shape.records[idx]!;
-    if (existing.status !== ApprovalStatus.APPROVED) {
-      throw new Error(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
-    }
-    if (existing.consumedAt) {
-      throw new Error(`Approval ${id} already consumed at ${existing.consumedAt} — single-use grant replay rejected`);
-    }
-    const updated: ApprovalRecord = { ...existing, consumedAt: new Date().toISOString() };
-    const records = [...shape.records];
-    records[idx] = updated;
-    await this.write({ records });
-    return updated;
+  /**
+   * Serialized single-use consume (review item 7): the in-process mutex
+   * (`runSerialized`) guarantees the read-check-write is atomic, so exactly one
+   * of N concurrent callers wins; the rest see `consumedAt` set and fail closed
+   * with `ApprovalAlreadyConsumedError`. `tenantId` is required so a consume
+   * for tenant B cannot consume tenant A's grant.
+   */
+  async consume(id: string, tenantId: string): Promise<ApprovalRecord> {
+    return this.runSerialized(async () => {
+      const shape = await this.read();
+      const idx = shape.records.findIndex((r) => r.id === id);
+      if (idx === -1) throw new ApprovalAlreadyConsumedError(`Approval not found: ${id}`);
+      const existing = shape.records[idx]!;
+      if (existing.tenantId !== tenantId) {
+        throw new ApprovalAlreadyConsumedError(`Approval ${id} not found for tenant ${tenantId}`);
+      }
+      if (existing.status !== ApprovalStatus.APPROVED) {
+        throw new ApprovalAlreadyConsumedError(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
+      }
+      if (existing.consumedAt) {
+        throw new ApprovalAlreadyConsumedError(`Approval ${id} already consumed — single-use grant replay rejected`);
+      }
+      const updated: ApprovalRecord = { ...existing, consumedAt: new Date().toISOString() };
+      const records = [...shape.records];
+      records[idx] = updated;
+      await this.write({ records });
+      return updated;
+    });
   }
 }

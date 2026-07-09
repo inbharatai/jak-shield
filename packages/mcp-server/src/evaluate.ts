@@ -4,7 +4,7 @@ import { decide } from '@jak-shield/policy-engine';
 import { getLocalAiBooster, applyLocalAiAdvice, verifyCapability, decideCapTokenEnforcement } from '@jak-shield/policy-engine';
 import { classify, isClassifierConfigured } from '@jak-shield/openai-classifier';
 import { getAuditLogger } from '@jak-shield/audit-log';
-import { getApprovalQueue } from '@jak-shield/approval-gateway';
+import { getApprovalQueue, ApprovalAlreadyConsumedError } from '@jak-shield/approval-gateway';
 import { getConnectorTool, runConnectorWithSanitization } from '@jak-shield/connectors-registry';
 import { newRequestId, signDecision, hashArgs, verifyApprovalGrant, type ApprovalGrant } from '@jak-shield/core';
 import { scanAndRedactObject } from '@jak-shield/dlp';
@@ -431,7 +431,26 @@ async function tryHonorApprovalGrant(
     return { outcome: 'block', reason: 'approval grant rejected: grant_already_consumed (single-use replay)' };
   }
   // All checks passed — consume the grant (single-use) and authorize execution.
-  await queue.consume(grant.approvalId);
+  // Review item 7: the consume is the atomic single-use guard. The pre-check
+  // above is an optimization for the common replay case; the queue's atomic
+  // conditional update is the real TOCTOU-closing control. A concurrent loser
+  // of the race throws ApprovalAlreadyConsumedError — translate that to a clean
+  // block + audit (not a 500), matching the existing grant-rejected pattern.
+  try {
+    await queue.consume(grant.approvalId, req.context.tenantId);
+  } catch (err) {
+    if (err instanceof ApprovalAlreadyConsumedError) {
+      await audit.log({
+        tenantId: req.context.tenantId,
+        action: AuditAction.APPROVAL_GRANT_REJECTED,
+        severity: AuditSeverity.WARN,
+        resource: req.toolName,
+        details: { approvalId: grant.approvalId, reason: 'grant_already_consumed', requestId: req.context.requestId },
+      });
+      return { outcome: 'block', reason: 'approval grant rejected: grant_already_consumed (single-use replay)' };
+    }
+    throw err;
+  }
   await audit.log({
     tenantId: req.context.tenantId,
     action: AuditAction.APPROVAL_GRANT_HONORED,

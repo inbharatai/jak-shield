@@ -2,6 +2,7 @@ import { ApprovalStatus } from '@jak-shield/shared';
 import type { ApprovalRecord } from '@jak-shield/shared';
 import { newApprovalId } from '@jak-shield/core';
 import type { ApprovalQueue, CreateApprovalInput, DecideApprovalInput } from './queue.js';
+import { ApprovalAlreadyConsumedError } from './queue.js';
 
 const DEFAULT_TTL_SEC = Number(process.env.SHIELD_APPROVAL_TTL_SEC ?? 60 * 60 * 24);
 
@@ -65,14 +66,24 @@ export class InMemoryApprovalQueue implements ApprovalQueue {
     return count;
   }
 
-  async consume(id: string): Promise<ApprovalRecord> {
+  /**
+   * Single-process atomic consume (review item 7): there is no `await` between
+   * the guard checks and `this.store.set`, so within one Node event loop no two
+   * callers can interleave — the first to reach the set wins and the second sees
+   * `consumedAt` set and fails closed. `tenantId` is required so a consume for
+   * tenant B cannot consume tenant A's grant (fail closed).
+   */
+  async consume(id: string, tenantId: string): Promise<ApprovalRecord> {
     const existing = this.store.get(id);
-    if (!existing) throw new Error(`Approval not found: ${id}`);
+    if (!existing) throw new ApprovalAlreadyConsumedError(`Approval not found: ${id}`);
+    if (existing.tenantId !== tenantId) {
+      throw new ApprovalAlreadyConsumedError(`Approval ${id} not found for tenant ${tenantId}`);
+    }
     if (existing.status !== ApprovalStatus.APPROVED) {
-      throw new Error(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
+      throw new ApprovalAlreadyConsumedError(`Approval ${id} is ${existing.status}, not APPROVED — cannot consume`);
     }
     if (existing.consumedAt) {
-      throw new Error(`Approval ${id} already consumed at ${existing.consumedAt} — single-use grant replay rejected`);
+      throw new ApprovalAlreadyConsumedError(`Approval ${id} already consumed — single-use grant replay rejected`);
     }
     const updated: ApprovalRecord = { ...existing, consumedAt: new Date().toISOString() };
     this.store.set(id, updated);
