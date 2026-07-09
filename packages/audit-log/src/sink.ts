@@ -19,6 +19,14 @@ export interface AuditEntry {
 export interface AuditSink {
   write(entry: AuditEntry): Promise<void>;
   query(filter: AuditQueryFilter): Promise<AuditEntry[]>;
+  /**
+   * The most recent persisted entry for a tenant (review item 12 — used to
+   * boot-hydrate the per-tenant hash chain so it continues across a restart
+   * instead of resetting to genesis). Returns null when the tenant has no
+   * entries yet. Implementations MUST return the entry with its `hash` populated
+   * so the logger can seed `lastHashByTenant`.
+   */
+  lastEntryForTenant(tenantId: string): Promise<AuditEntry | null>;
 }
 
 export interface AuditQueryFilter {
@@ -49,5 +57,12 @@ export class ConsoleAuditSink implements AuditSink {
     if (filter.until) out = out.filter((e) => e.timestamp <= filter.until!);
     if (filter.limit) out = out.slice(-filter.limit);
     return out;
+  }
+
+  async lastEntryForTenant(tenantId: string): Promise<AuditEntry | null> {
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      if (this.entries[i]!.tenantId === tenantId) return this.entries[i]!;
+    }
+    return null;
   }
 }

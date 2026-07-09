@@ -115,6 +115,7 @@ describe('P1-10 AuditLogger — fail-closed vs fail-open on sink error', () => {
   const throwingSink: AuditSink = {
     async write() { throw new Error('sink dead'); },
     async query() { return []; },
+    async lastEntryForTenant() { return null; },
   };
 
   it('fail-closed: a sink error REJECTS log() so a caller cannot proceed unaudited', async () => {

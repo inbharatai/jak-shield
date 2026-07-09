@@ -28,17 +28,66 @@ export interface AuditLoggerOptions {
 }
 
 export class AuditLogger {
-  private lastHash = AUDIT_CHAIN_GENESIS;
+  // Review item 12 — per-tenant chain heads. The OLD code kept a SINGLE
+  // `lastHash` shared across all tenants, so tenant A's entry hash became
+  // tenant B's entry prevHash: the chains were entangled, breaking tenant
+  // isolation in the audit trail (a tenant could only verify its chain by
+  // holding another tenant's entries, and deleting a tenant-A entry broke
+  // tenant-B's chain). Each tenant now has its own chain head.
+  private readonly lastHashByTenant = new Map<string, string>();
+  private readonly hydrated = new Set<string>();
+  private readonly hydrating = new Map<string, Promise<void>>();
   private readonly failClosed: boolean;
 
   constructor(private readonly sink: AuditSink = new ConsoleAuditSink(), opts: AuditLoggerOptions = {}) {
     this.failClosed = opts.failClosed === true;
   }
 
-  async log(input: AuditLogInput): Promise<AuditEntry> {
+  /**
+   * Lazily hydrate a tenant's chain head from the durable sink on first use,
+   * so the chain CONTINUES across a restart instead of resetting to genesis
+   * (review item 12). Per-tenant promise dedup serializes concurrent first
+   * logs for the same tenant. Hydration failure is non-fatal: the chain starts
+   * from genesis for this session (the per-entry HMAC still detects tampering
+   * of any individual entry); we never block a log on hydration.
+   */
+  private ensureHydrated(tenantId: string): Promise<void> {
+    if (this.hydrated.has(tenantId)) return Promise.resolve();
+    let p = this.hydrating.get(tenantId);
+    if (!p) {
+      p = (async () => {
+        try {
+          const last = await this.sink.lastEntryForTenant(tenantId);
+          if (last?.hash) this.lastHashByTenant.set(tenantId, last.hash);
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.error('[audit-log] chain hydration failed for tenant', tenantId, err);
+        } finally {
+          this.hydrated.add(tenantId);
+          this.hydrating.delete(tenantId);
+        }
+      })();
+      this.hydrating.set(tenantId, p);
+    }
+    return p;
+  }
+
+  /** Explicitly seed a tenant's chain head (eager boot hydration). */
+  async hydrateTenantChain(tenantId: string): Promise<void> {
+    await this.ensureHydrated(tenantId);
+  }
+
+  async log(input: AuditLogInput, opts: { failClosed?: boolean } = {}): Promise<AuditEntry> {
+    const tenantId = input.tenantId;
+    // Per-call failClosed overrides the logger default UP (stricter) only — a
+    // call can opt into fail-closed; it cannot weaken a fail-closed logger.
+    const failClosed = this.failClosed || opts.failClosed === true;
+
+    await this.ensureHydrated(tenantId);
+
     const base: AuditEntry = {
       id: newAuditId(),
-      tenantId: input.tenantId,
+      tenantId,
       userId: input.userId,
       agentId: input.agentId,
       action: input.action,
@@ -48,16 +97,21 @@ export class AuditLogger {
       timestamp: new Date().toISOString(),
     };
     // P1-10: stamp the entry with the tamper-evident hash chain before it
-    // reaches the sink. `hash` = HMAC over the canonical entry + prevHash.
-    const chained = hashAuditEntry(base as AuditChainEntry, this.lastHash);
+    // reaches the sink. `hash` = HMAC over the canonical entry + prevHash
+    // (the per-tenant chain head, or genesis for the tenant's first entry).
+    const prevHash = this.lastHashByTenant.get(tenantId) ?? AUDIT_CHAIN_GENESIS;
+    const chained = hashAuditEntry(base as AuditChainEntry, prevHash);
     const entry: AuditEntry = { ...base, prevHash: chained.prevHash, hash: chained.hash };
     try {
       await this.sink.write(entry);
-      this.lastHash = chained.hash;
+      // Advance ONLY this tenant's chain head, and only on a successful write
+      // (a failed write must not advance the chain — the next entry would link
+      // to a hash the sink never persisted).
+      this.lastHashByTenant.set(tenantId, chained.hash);
     } catch (err) {
       // Fail-closed callers see the throw; fail-open callers (default) keep the
       // old contract: log to stderr and do not break the calling path.
-      if (this.failClosed) throw err;
+      if (failClosed) throw err;
       // eslint-disable-next-line no-console
       console.error('[audit-log] sink.write failed', err);
     }

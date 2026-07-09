@@ -96,4 +96,27 @@ export class JsonFileAuditSink implements AuditSink {
     if (filter.limit) entries = entries.slice(0, filter.limit);
     return entries;
   }
+
+  async lastEntryForTenant(tenantId: string): Promise<AuditEntry | null> {
+    let raw: string;
+    try {
+      raw = await readFile(this.path, 'utf8');
+    } catch {
+      return null; // no file yet → no entries.
+    }
+    // Scan newest-first (file is append-order, so read backwards) and return the
+    // first entry whose tenant matches. Avoids parsing the whole file.
+    const lines = raw.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line) as AuditEntry;
+        if (entry.tenantId === tenantId) return entry;
+      } catch {
+        // Skip a corrupt/partial line.
+      }
+    }
+    return null;
+  }
 }

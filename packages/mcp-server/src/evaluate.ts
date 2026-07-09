@@ -563,6 +563,47 @@ async function executeConnector(
       details: { requestId: req.context.requestId, jti: v.claims?.jti, riskClass: tool.metadata.riskClass },
     });
   }
+  // Review item 12 — fail-closed durable audit ack BEFORE executing a high-risk
+  // (DESTRUCTIVE / EXTERNAL_SIDE_EFFECT) connector. The audit sink is the durable
+  // record that the action was authorized; if it is unavailable the connector
+  // MUST NOT execute unaudited — abort with a block. Only the high-risk
+  // pre-execute ack is fail-closed: operational + control-plane logs (including a
+  // floodgate close during an audit-store outage) stay fail-open so an audit
+  // outage does not block an emergency lockdown.
+  if (highRisk) {
+    try {
+      await audit.log(
+        {
+          tenantId: req.context.tenantId,
+          userId: req.context.userId,
+          action: AuditAction.TOOL_CALL_ALLOWED,
+          severity: AuditSeverity.INFO,
+          resource: req.toolName,
+          details: { phase: 'pre-execute-highrisk', requestId: req.context.requestId, riskClass: tool.metadata.riskClass },
+        },
+        { failClosed: true },
+      );
+    } catch (err) {
+      const blocked = signDecision({
+        ...finalDecision,
+        action: DecisionAction.BLOCK,
+        reason: `audit chain unavailable; cannot execute high-risk connector unaudited: ${(err as Error).message}`,
+        rule: 'audit-fail-closed',
+      });
+      // Best-effort fail-open record of the abort — the sink is already down,
+      // so this must not throw.
+      try {
+        await audit.log({
+          tenantId: req.context.tenantId,
+          action: AuditAction.TOOL_CALL_BLOCKED,
+          severity: AuditSeverity.ERROR,
+          resource: req.toolName,
+          details: { reason: blocked.reason, rule: 'audit-fail-closed', requestId: req.context.requestId },
+        });
+      } catch { /* sink still unavailable — nothing more we can record */ }
+      return { decision: blocked };
+    }
+  }
   const argsToUse = finalDecision.redactedArgs ?? req.args ?? {};
   const requiredEnv = options.requiredCredentials ?? envFor(req.toolName);
 

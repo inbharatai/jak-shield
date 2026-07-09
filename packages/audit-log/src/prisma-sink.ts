@@ -24,6 +24,12 @@ export class PrismaAuditSink implements AuditSink {
         resource: entry.resource,
         details: entry.details as object,
         timestamp: new Date(entry.timestamp),
+        // Review item 12 — persist the tamper-evident chain link + HMAC so the
+        // chain survives a restart and can be re-hydrated by lastEntryForTenant.
+        // (Previously the logger computed these but the sink dropped them, so the
+        // hosted chain reset to genesis on every restart.)
+        prevHash: entry.prevHash,
+        hash: entry.hash,
       },
     });
   }
@@ -54,6 +60,8 @@ export class PrismaAuditSink implements AuditSink {
       resource: string | null;
       details: unknown;
       timestamp: Date;
+      prevHash: string | null;
+      hash: string | null;
     }>;
     return rows.map((r) => ({
       id: r.id,
@@ -65,6 +73,42 @@ export class PrismaAuditSink implements AuditSink {
       resource: r.resource ?? undefined,
       details: (r.details ?? {}) as Record<string, unknown>,
       timestamp: r.timestamp.toISOString(),
+      prevHash: r.prevHash ?? undefined,
+      hash: r.hash ?? undefined,
     }));
+  }
+
+  async lastEntryForTenant(tenantId: string): Promise<AuditEntry | null> {
+    type FindFirst = Parameters<typeof this.prisma.auditLogEntry.findFirst>[0];
+    const row = (await this.prisma.auditLogEntry.findFirst({
+      where: { tenantId } as FindFirst extends { where?: infer W } ? W : never,
+      orderBy: { timestamp: 'desc' },
+    })) as {
+      id: string;
+      tenantId: string;
+      userId: string | null;
+      agentId: string | null;
+      action: string;
+      severity: string;
+      resource: string | null;
+      details: unknown;
+      timestamp: Date;
+      prevHash: string | null;
+      hash: string | null;
+    } | null;
+    if (!row) return null;
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      userId: row.userId ?? undefined,
+      agentId: row.agentId ?? undefined,
+      action: row.action as AuditAction,
+      severity: row.severity as AuditSeverity,
+      resource: row.resource ?? undefined,
+      details: (row.details ?? {}) as Record<string, unknown>,
+      timestamp: row.timestamp.toISOString(),
+      prevHash: row.prevHash ?? undefined,
+      hash: row.hash ?? undefined,
+    };
   }
 }

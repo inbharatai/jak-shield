@@ -99,6 +99,7 @@ describe('AuditLogger + ConsoleAuditSink', () => {
         throw new Error('disk full');
       },
       query: async () => [],
+      lastEntryForTenant: async () => null,
     };
     const brokenLogger = new AuditLogger(broken);
     // Must NOT throw — the entry is still returned to the caller.
