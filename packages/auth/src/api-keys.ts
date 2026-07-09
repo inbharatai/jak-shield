@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getPrisma } from '@jak-shield/approval-gateway';
+import { UserRole } from '@jak-shield/shared';
 
 export type ApiKeyScope =
   | 'mcp:invoke'
@@ -17,6 +18,30 @@ export const ALL_SCOPES: ApiKeyScope[] = [
   'connectors:manage',
   'admin',
 ];
+
+/**
+ * P0-5: derive the RBAC role from an API key's SCOPES so the MCP HTTP transport
+ * sets the AUTHENTICATED role from the key instead of hardcoding OPERATOR for
+ * every caller. The RBAC gate (`enforceToolRole` at server.ts:90) reads the
+ * ambient role set by the transport; if every key is OPERATOR, the TENANT_ADMIN-
+ * gated tools (issue_capability_token, reopen_floodgate) are unreachable even by
+ * an admin key, and the role is not actually identity-derived.
+ *
+ * Mapping (highest wins):
+ *   - `admin`               → TENANT_ADMIN (rank 4) — reaches admin-only tools.
+ *   - `mcp:invoke` (no admin)→ OPERATOR (rank 3) — the normal invoke principal.
+ *   - anything else          → END_USER (rank 1) — but a key without `mcp:invoke`
+ *     is rejected at the scope gate (http.ts) before RBAC, so this is a safe
+ *     floor that can never reach a privileged shield.* handler.
+ *
+ * Pure + deterministic so it is unit-testable without a database.
+ */
+export function roleFromScopes(scopes: ApiKeyScope[] | undefined | null): UserRole {
+  const s = scopes ?? [];
+  if (s.includes('admin')) return UserRole.TENANT_ADMIN;
+  if (s.includes('mcp:invoke')) return UserRole.OPERATOR;
+  return UserRole.END_USER;
+}
 
 const PREFIX = 'jks_';
 
@@ -100,6 +125,8 @@ export interface ApiKeyValidation {
   tenantId?: string;
   scopes?: ApiKeyScope[];
   apiKeyId?: string;
+  /** P0-5: the RBAC role derived from the key's scopes (see `roleFromScopes`). */
+  role?: UserRole;
 }
 
 export async function validateApiKey(rawKey: string): Promise<ApiKeyValidation> {
@@ -112,11 +139,13 @@ export async function validateApiKey(rawKey: string): Promise<ApiKeyValidation> 
   prisma.apiKey
     .update({ where: { id: found.id }, data: { lastUsedAt: new Date() } })
     .catch(() => {});
+  const scopes = found.scopes as ApiKeyScope[];
   return {
     valid: true,
     tenantId: found.tenantId,
-    scopes: found.scopes as ApiKeyScope[],
+    scopes,
     apiKeyId: found.id,
+    role: roleFromScopes(scopes),
   };
 }
 

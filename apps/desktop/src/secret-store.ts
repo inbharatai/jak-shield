@@ -61,6 +61,11 @@ export function loadOrCreateSecret(): string {
  */
 export const LOCAL_SECRET_HKDF_SALT = 'jak-shield-local-v1';
 
+// P1-22 versioning — MUST stay byte-identical to the core version
+// (`packages/core/src/local-secrets.ts`). A v2 bump derives different subkeys
+// from the same root secret, forcing a clean rotation. See the core module.
+export const LOCAL_SECRET_LABEL_VERSION = 'v1';
+
 export interface LocalSecrets {
   decisionHmac: string;
   jwtSecret: string;
@@ -72,7 +77,7 @@ export interface LocalSecrets {
 export function deriveLocalSecrets(rootSecret: string): LocalSecrets {
   const ikm = Buffer.from(rootSecret, 'utf8');
   const derive = (label: string): string =>
-    Buffer.from(hkdfSync('sha256', ikm, LOCAL_SECRET_HKDF_SALT, `jak-shield/${label}`, 32)).toString('hex');
+    Buffer.from(hkdfSync('sha256', ikm, LOCAL_SECRET_HKDF_SALT, `jak-shield/${LOCAL_SECRET_LABEL_VERSION}/${label}`, 32)).toString('hex');
   return {
     decisionHmac: derive('decision-hmac'),
     jwtSecret: derive('jwt-secret'),

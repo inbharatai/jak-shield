@@ -267,7 +267,7 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
 
   // 3. Taint check
   if (!options.skipInputScan) {
-    const taint = checkArgsForTaint(req.context.sessionId ?? req.context.requestId, (req.args ?? {}) as Record<string, unknown>);
+    const taint = checkArgsForTaint(req.context.sessionId ?? req.context.requestId, (req.args ?? {}) as Record<string, unknown>, req.context.tenantId);
     if (taint.tainted && isSensitiveSink(req.toolName)) {
       const untrusted = taint.records.find((r) => r.trust === 'UNTRUSTED');
       if (untrusted) {

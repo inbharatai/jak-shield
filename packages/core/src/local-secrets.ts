@@ -30,6 +30,16 @@ export interface LocalSecrets {
 export const LOCAL_SECRET_HKDF_SALT = 'jak-shield-local-v1';
 
 /**
+ * P1-22 versioning: the HKDF `info` label is versioned (`jak-shield/v1/<label>`)
+ * so a future key-rotation / canonical change can be distinguished from v1. A v2
+ * bump derives DIFFERENT subkeys from the same root secret — forcing a clean
+ * rotation of every signed artifact rather than silently mixing versions. The
+ * version is part of the `info` string (not just the salt) so two versions
+ * derive independent keys even with the same salt.
+ */
+export const LOCAL_SECRET_LABEL_VERSION = 'v1';
+
+/**
  * Derive five independent 32-byte (64-hex-char) subkeys from `rootSecret`.
  * The `info` label per concern is what separates the keys within the HKDF.
  * Deterministic: the same root secret always yields the same five keys.
@@ -37,7 +47,7 @@ export const LOCAL_SECRET_HKDF_SALT = 'jak-shield-local-v1';
 export function deriveLocalSecrets(rootSecret: string): LocalSecrets {
   const ikm = Buffer.from(rootSecret, 'utf8');
   const derive = (label: string): string =>
-    Buffer.from(hkdfSync('sha256', ikm, LOCAL_SECRET_HKDF_SALT, `jak-shield/${label}`, 32)).toString('hex');
+    Buffer.from(hkdfSync('sha256', ikm, LOCAL_SECRET_HKDF_SALT, `jak-shield/${LOCAL_SECRET_LABEL_VERSION}/${label}`, 32)).toString('hex');
   return {
     decisionHmac: derive('decision-hmac'),
     jwtSecret: derive('jwt-secret'),

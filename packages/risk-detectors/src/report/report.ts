@@ -88,18 +88,32 @@ export function buildRiskReport(
   // P1-19: surface the signed findings hash + whether the LIVE findings diverge
   // from it, so a reader can distinguish "findings mutated after signing" from
   // a verdict-header or secret mismatch.
-  const liveFindingsHash = riskCase.findings.length > 0
-    ? hashFindings(riskCase.findings.map((f) => ({
-        detectorPack: f.detectorPack,
-        score: f.score,
-        recommendedAction: String(f.recommendedAction),
-        safeAlternative: f.safeAlternative,
-        compliance: f.compliance,
-        signals: f.signals.map((s) => ({ source: s.source, detail: s.detail, weight: s.weight, confidence: s.confidence })),
-      })))
-    : undefined;
+  //
+  // Drop-all evasion fix: a signed case (findingsHash present) is TAMPERED if
+  // the live findings fail to reproduce the signed hash — including the case
+  // where all findings were stripped to `[]` (liveFindingsHash undefined). The
+  // old `liveFindingsHash !== undefined` guard skipped exactly that case, letting
+  // a stripped case report `findingsTampered: false`. Now any signed case whose
+  // live findings don't reproduce the signed hash (empty, mutated, or carrying
+  // NaN) is reported tampered. `hashFindings` throws on NaN/Infinity; we treat
+  // a throwing hash as tampered (a degenerate finding is not a faithful copy).
+  let liveFindingsHash: string | undefined;
+  try {
+    liveFindingsHash = riskCase.findings.length > 0
+      ? hashFindings(riskCase.findings.map((f) => ({
+          detectorPack: f.detectorPack,
+          score: f.score,
+          recommendedAction: String(f.recommendedAction),
+          safeAlternative: f.safeAlternative,
+          compliance: f.compliance,
+          signals: f.signals.map((s) => ({ source: s.source, detail: s.detail, weight: s.weight, confidence: s.confidence })),
+        })))
+      : undefined;
+  } catch {
+    liveFindingsHash = undefined; // NaN/Infinity in a finding → not a faithful live copy.
+  }
   const findingsTampered =
-    riskCase.findingsHash !== undefined && liveFindingsHash !== undefined && riskCase.findingsHash !== liveFindingsHash;
+    riskCase.findingsHash !== undefined && riskCase.findingsHash !== liveFindingsHash;
   return {
     schemaVersion: 1,
     caseId: riskCase.caseId,

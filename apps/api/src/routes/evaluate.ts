@@ -9,7 +9,7 @@ import { resolveAuth } from '../middleware/auth.js';
 export const evaluateRoutes: FastifyPluginAsync = async (app) => {
   /**
    * POST /api/evaluate — full policy decision for a planned tool call.
-   * Body: { tool_name, args?, context?, execute?, approval_grant?, override_token? }
+   * Body: { tool_name, args?, context?, execute?, approval_grant?, override_token?, capability_token? }
    *
    * Authenticated (P0-1): tenantId / userId / role are derived from `req.auth`,
    * NOT the body — so a caller cannot self-assert TENANT_ADMIN. In local mode
@@ -24,6 +24,11 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
    * when a human accepted the risk on an overridable BLOCK. The engine verifies
    * it against this exact (tenant, rule, args) and burns it (single-use) before
    * lifting the block and executing under heightened scrutiny.
+   *
+   * `capability_token` (P1-18): a scoped, single-use token from
+   * shield.issue_capability_token authorizing one exact (tenant, tool, args)
+   * high-risk connector call. Required to execute DESTRUCTIVE / EXTERNAL_SIDE_EFFECT
+   * connectors when capability-token enforcement is ON (the production default).
    */
   app.post('/', { preHandler: resolveAuth }, async (req) => {
     const body = req.body as {
@@ -33,6 +38,7 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
       execute?: boolean;
       approval_grant?: ApprovalGrant;
       override_token?: string;
+      capability_token?: string;
     };
     // Identity comes from auth, not the body. Body context may still supply
     // agentId/sessionId/clientName/requestId — never tenantId/role/userId.
@@ -48,6 +54,10 @@ export const evaluateRoutes: FastifyPluginAsync = async (app) => {
         enableExecution: body.execute === true,
         ...(body.approval_grant ? { approvalGrant: body.approval_grant } : {}),
         ...(body.override_token ? { overrideToken: body.override_token } : {}),
+        // P1-18: forward the scoped, single-use capability token so a REST caller
+        // can satisfy the cap-token gate for a DESTRUCTIVE / EXTERNAL_SIDE_EFFECT
+        // connector when enforcement is on (the production default).
+        ...(body.capability_token ? { capabilityToken: body.capability_token } : {}),
       },
     );
     if (!body.execute) return { decision: decisionToJson(decision) };

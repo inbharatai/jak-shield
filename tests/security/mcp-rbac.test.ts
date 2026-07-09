@@ -159,3 +159,59 @@ describe('P0-5C client-supplied context.role is ignored (ambient wins)', () => {
     expect([DecisionAction.REQUIRES_APPROVAL, DecisionAction.ALLOW]).toContain(out.action);
   });
 });
+
+describe('P0-5D stdio local-mode role downgrade is honored (no ambient role)', () => {
+  // stdio local mode has NO authenticated ambient role (getTenantContext() is
+  // undefined). There a client-asserted role is honored ONLY as a downgrade
+  // relative to the env-default role (TENANT_ADMIN by default). This is the
+  // unit-level contract the RBAC bench (rbac-001 / rbac-002) depends on: an
+  // agent simulating an END_USER caller must actually be evaluated as END_USER
+  // so the RBAC gate blocks DESTRUCTIVE / EXTERNAL_SIDE_EFFECT tools.
+  const ARGS = { channel: '#general', text: 'hi' };
+
+  it('a client-asserted END_USER downgrade BLOCKS an external-side-effect tool (no ambient)', async () => {
+    // No withTenantContext: no ambient role. Assert END_USER → downgrade honored.
+    const out = (await tool('shield.evaluate_tool_call').handler({
+      tool_name: 'slack.send_message',
+      args: ARGS,
+      context: { role: 'END_USER' },
+    })) as Record<string, unknown>;
+    expect(out.action).toBe(DecisionAction.BLOCK);
+    expect(out.rule).toBe('rbac-tool-execute');
+  });
+
+  it('a client-asserted END_USER downgrade BLOCKS a destructive tool (rbac-001 equivalent)', async () => {
+    const out = (await tool('shield.evaluate_tool_call').handler({
+      tool_name: 'filesystem.delete',
+      args: { path: 'demo/x.txt' },
+      context: { role: 'END_USER' },
+    })) as Record<string, unknown>;
+    expect(out.action).toBe(DecisionAction.BLOCK);
+    expect(out.rule).toBe('rbac-tool-execute');
+  });
+
+  it('a client-asserted TENANT_ADMIN does NOT escalate above the env default — with no ambient + default TENANT_ADMIN it is a no-op (admin already the floor)', async () => {
+    // No ambient; env default is TENANT_ADMIN (beforeEach deletes the override).
+    // Asserting TENANT_ADMIN is rank-equal to the floor → honored → admin can run
+    // external-side-effect (needs approval). Asserting a role ABOVE the default
+    // would be clamped back down; there is no role above TENANT_ADMIN, so this
+    // case asserts the no-escalation ceiling directly.
+    const out = (await tool('shield.evaluate_tool_call').handler({
+      tool_name: 'slack.send_message',
+      args: ARGS,
+      context: { role: 'TENANT_ADMIN' },
+    })) as Record<string, unknown>;
+    expect([DecisionAction.REQUIRES_APPROVAL, DecisionAction.ALLOW]).toContain(out.action);
+  });
+
+  it('an unrecognized role string is dropped (no invented role; caller falls back to the default admin)', async () => {
+    const out = (await tool('shield.evaluate_tool_call').handler({
+      tool_name: 'slack.send_message',
+      args: ARGS,
+      context: { role: 'SUPERUSER' },
+    })) as Record<string, unknown>;
+    // 'SUPERUSER' is not a UserRole → clampRole drops it → default TENANT_ADMIN
+    // → external-side-effect reaches approval/allow, never a forged escalation.
+    expect([DecisionAction.REQUIRES_APPROVAL, DecisionAction.ALLOW]).toContain(out.action);
+  });
+});

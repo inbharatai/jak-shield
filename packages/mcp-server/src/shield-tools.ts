@@ -5,12 +5,19 @@ import { ApprovalStatus, AuditAction, AuditSeverity, RiskLevel, UserRole, type P
  * Convert a JSON-RPC supplied context (plain string fields) into the partial
  * ToolCallContext shape that makeContext() accepts.
  *
- * P0-5: identity fields (tenantId / userId / role) are deliberately NOT pulled
- * from the client-supplied context — an MCP client (agent) must not be able to
- * self-assert a privileged role or a different tenant. Identity comes from the
- * authenticated ambient context (set by the HTTP transport from the API key) or
- * the env defaults (stdio local mode), both inside `makeContext()`. Only non-
- * identity metadata (agentId / sessionId / clientName) is honored from the call.
+ * P0-5: identity fields (tenantId / userId) are deliberately NOT pulled from
+ * the client-supplied context — an MCP client (agent) must not be able to
+ * self-assert a different tenant or user. Identity comes from the authenticated
+ * ambient context (set by the HTTP transport from the API key) or the env
+ * defaults (stdio local mode), both inside `makeContext()`. Only non-identity
+ * metadata (agentId / sessionId / clientName) is honored from the call.
+ *
+ * `role`: when an authenticated ambient role exists (HTTP), it wins ABSOLUTELY
+ * — the client's asserted role is ignored entirely (no escalation, no down-
+ * grade). In stdio local mode (no ambient role) the asserted role is honored
+ * ONLY as a DOWNGRADE relative to the env-default role, so a local agent may
+ * simulate a lower-privilege caller — e.g. END_USER, which the RBAC bench
+ * relies on — but can NEVER escalate above the local default. See `clampRole`.
  */
 function ctxFrom(raw: Record<string, string> | undefined): Parameters<typeof makeContext>[0] {
   if (!raw) return {};
@@ -18,7 +25,35 @@ function ctxFrom(raw: Record<string, string> | undefined): Parameters<typeof mak
     agentId: raw.agentId,
     sessionId: raw.sessionId,
     clientName: raw.clientName,
+    role: clampRole(raw.role),
   };
+}
+
+/**
+ * P0-5 role resolution for an UNTRUSTED client-supplied role string.
+ *
+ * When an authenticated ambient role is present (the HTTP transport sets it from
+ * the API key), that role wins ABSOLUTELY: a client can neither escalate nor
+ * downgrade past its authenticated role (P0-5C). We return `undefined` so
+ * `makeContext` applies the ambient role.
+ *
+ * In stdio local mode there is NO authenticated ambient role. There the client-
+ * asserted role is honored ONLY as a DOWNGRADE relative to the env-default role
+ * (the max local privilege): a local agent may simulate a lower-privilege
+ * caller (the RBAC bench's END_USER case) but can never escalate above the
+ * local default. An unrecognized role string is dropped (the caller gets the
+ * ambient/default role, never an invented one).
+ */
+function clampRole(asserted: string | undefined): UserRole | undefined {
+  if (!asserted) return undefined;
+  const ambient = getTenantContext();
+  if (ambient?.role) return undefined; // authenticated role wins (P0-5C)
+  const floor: UserRole =
+    (process.env.SHIELD_DEFAULT_USER_ROLE as UserRole | undefined) ??
+    UserRole.TENANT_ADMIN;
+  const valid = (Object.keys(ROLE_RANK) as UserRole[]).find((r) => r === asserted);
+  if (!valid) return undefined;
+  return ROLE_RANK[valid] <= ROLE_RANK[floor] ? valid : floor;
 }
 
 /**
@@ -122,6 +157,7 @@ import {
   type PauseScope,
 } from '@jak-shield/policy-engine';
 import { evaluateAndMaybeExecute, makeContext } from './evaluate.js';
+import { getTenantContext } from './tenant-context.js';
 
 export interface ShieldToolDefinition {
   name: string;
@@ -396,11 +432,20 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
   {
     name: 'shield.check_approval',
     description: 'Check the status of a previously-enqueued approval request.',
-    inputSchema: z.object({ approval_id: z.string() }),
+    inputSchema: z.object({ approval_id: z.string(), context: ContextSchema }),
     async handler(input) {
-      const { approval_id } = input as { approval_id: string };
-      const rec = await getApprovalQueue().get(approval_id);
+      const i = input as { approval_id: string; context?: Record<string, string> };
+      // P0-7: tenant guard. Previously this handler called queue.get(id) with NO
+      // tenant check, so any tenant could read any approval record by id (cross-
+      // tenant data leak + existence oracle). The caller's tenant comes from the
+      // authenticated ambient context (HTTP transport → API key) or env defaults
+      // (stdio local), resolved inside makeContext() — NOT from the client-
+      // supplied context (ctxFrom strips identity fields, see P0-5). A record
+      // owned by a different tenant returns 'not_found' (no existence leak).
+      const ctx = makeContext(ctxFrom(i.context));
+      const rec = await getApprovalQueue().get(i.approval_id);
       if (!rec) return { error: 'not_found' };
+      if (rec.tenantId !== ctx.tenantId) return { error: 'not_found' };
       return rec;
     },
   },
@@ -493,7 +538,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      const records = taintSessionSnapshot(ctx.sessionId ?? ctx.requestId);
+      const records = taintSessionSnapshot(ctx.sessionId ?? ctx.requestId, ctx.tenantId);
       return { session: ctx.sessionId ?? ctx.requestId, records };
     },
   },

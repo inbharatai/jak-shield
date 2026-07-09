@@ -139,3 +139,52 @@ export function verifyCapability(
 export function isCapabilityToken(s: string): boolean {
   return typeof s === 'string' && s.split('.').length === 3 && s.startsWith('eyJ'); // header always starts {"alg"
 }
+
+/**
+ * P1-18: the capability-token enforcement default. Returns whether a high-risk
+ * connector (DESTRUCTIVE / EXTERNAL_SIDE_EFFECT) reached via a plain ALLOW must
+ * present a scoped, single-use capability token before it executes.
+ *
+ *   - An explicit per-call override (`enforceCapabilityTokens` option) wins.
+ *   - In production (`NODE_ENV === 'production'`) enforcement is DEFAULT-ON so a
+ *     deployed Shield fails closed: a destructive connector with no token BLOCKS.
+ *     `JAK_SHIELD_ENFORCE_CAP_TOKENS=0` is an explicit opt-out escape hatch.
+ *   - Outside production (local CLI / tests) enforcement is OPT-IN via
+ *     `JAK_SHIELD_ENFORCE_CAP_TOKENS=1`, preserving the pre-existing behavior so
+ *     flows that execute high-risk connectors without a token are unaffected.
+ *
+ * Pure + deterministic; the caller (`evaluate.ts`) passes its per-call override.
+ */
+export function decideCapTokenEnforcement(perCallOverride?: boolean): boolean {
+  if (perCallOverride !== undefined) return perCallOverride;
+  const flag = process.env.JAK_SHIELD_ENFORCE_CAP_TOKENS;
+  if (flag === '0') return false;
+  if (flag === '1') return true;
+  return process.env.NODE_ENV === 'production';
+}
+
+/**
+ * P1-18: boot-time validation. Call from each service entrypoint alongside
+ * `assertSigningSecretReady`. In production, if capability-token enforcement is
+ * ON (the default) AND the capability-token HMAC secret is the dev default, the
+ * process REFUSES to start — otherwise tokens would be signed with a guessable
+ * dev secret and an attacker could mint valid single-use tokens. This makes the
+ * capability policy "fail closed when invalid or missing" rather than silently
+ * running with a weak secret. An operator who wants to run production WITHOUT
+ * capability enforcement must set `JAK_SHIELD_ENFORCE_CAP_TOKENS=0` explicitly
+ * (and separately ensure they are not relying on cap tokens for safety).
+ */
+export function assertCapabilityPolicyReady(): void {
+  const env = process.env.NODE_ENV ?? 'development';
+  if (env !== 'production') return;
+  if (!decideCapTokenEnforcement()) return; // operator explicitly opted out
+  const secret = process.env.JAK_SHIELD_CAP_TOKEN_SECRET ?? process.env.JAK_SHIELD_JWT_SECRET;
+  if (!secret || secret.startsWith('dev-')) {
+    throw new Error(
+      'JAK Shield production boot: capability-token enforcement is ON (the production default) ' +
+        'but JAK_SHIELD_CAP_TOKEN_SECRET is not set (or is the dev default). Refusing to start — ' +
+        'tokens would be signed with a guessable secret. Either set JAK_SHIELD_CAP_TOKEN_SECRET to a ' +
+        'high-entropy secret, or set JAK_SHIELD_ENFORCE_CAP_TOKENS=0 to explicitly opt out of enforcement.',
+    );
+  }
+}

@@ -35,8 +35,16 @@ const MINHASH_K = 32;
 const MATCH_THRESHOLD = 0.30;
 const SUBSTRING_MIN_LEN = 12;
 
-function sessionKey(sessionId: string | undefined): string {
-  return sessionId ?? 'default';
+/**
+ * P0-7 tenant keying: the taint store is keyed by `${tenantId}:${sessionId}` so
+ * taint recorded in one tenant's session can NEVER surface as a taint match in
+ * another tenant's session, even if session ids collide or are guessable. The
+ * previous keying (`sessionId` only) let a shared/guessed sessionId leak taint
+ * state across tenants. `tenantId` defaults to `'default'` so pre-P0-7 callers
+ * (and the unit tests) that omit it keep the old single-tenant behavior.
+ */
+function sessionKey(sessionId: string | undefined, tenantId?: string): string {
+  return `${tenantId ?? 'default'}:${sessionId ?? 'default'}`;
 }
 
 function tokenize(text: string): string[] {
@@ -93,13 +101,13 @@ function representativeNeedles(text: string): string[] {
   return out.filter((s) => s.length >= SUBSTRING_MIN_LEN);
 }
 
-function gc(sessionId: string): void {
+function gc(key: string): void {
   const now = Date.now();
-  const records = STORE.get(sessionId);
+  const records = STORE.get(key);
   if (!records) return;
   const live = records.filter((r) => now - r.ts < RECORD_TTL_MS);
-  if (live.length === 0) STORE.delete(sessionId);
-  else if (live.length !== records.length) STORE.set(sessionId, live);
+  if (live.length === 0) STORE.delete(key);
+  else if (live.length !== records.length) STORE.set(key, live);
 }
 
 export function trustLabelFor(toolName: string): TrustLabel {
@@ -115,9 +123,10 @@ export function recordTaint(
   sessionId: string | undefined,
   toolName: string,
   output: string,
+  tenantId?: string,
 ): TaintRecord | null {
   if (!output || typeof output !== 'string' || output.length < SUBSTRING_MIN_LEN) return null;
-  const key = sessionKey(sessionId);
+  const key = sessionKey(sessionId, tenantId);
   gc(key);
 
   const tokens = tokenize(output);
@@ -150,8 +159,9 @@ export interface TaintCheck {
 export function checkArgsForTaint(
   sessionId: string | undefined,
   args: Record<string, unknown>,
+  tenantId?: string,
 ): TaintCheck {
-  const key = sessionKey(sessionId);
+  const key = sessionKey(sessionId, tenantId);
   gc(key);
   const records = STORE.get(key) ?? [];
   if (records.length === 0) return { tainted: false, records: [], matchedNeedles: [], similarity: 0 };
@@ -187,12 +197,12 @@ export function checkArgsForTaint(
   };
 }
 
-export function clearSessionTaint(sessionId: string): void {
-  STORE.delete(sessionKey(sessionId));
+export function clearSessionTaint(sessionId: string, tenantId?: string): void {
+  STORE.delete(sessionKey(sessionId, tenantId));
 }
 
-export function taintSessionSnapshot(sessionId: string): TaintRecord[] {
-  return [...(STORE.get(sessionKey(sessionId)) ?? [])];
+export function taintSessionSnapshot(sessionId: string, tenantId?: string): TaintRecord[] {
+  return [...(STORE.get(sessionKey(sessionId, tenantId)) ?? [])];
 }
 
 /** Tools that should NEVER receive UNTRUSTED data without explicit approval. */

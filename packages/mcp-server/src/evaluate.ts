@@ -1,7 +1,7 @@
 import { AuditAction, AuditSeverity, DecisionAction, RiskLevel, ToolRiskClass, UserRole } from '@jak-shield/shared';
 import type { PolicyDecision, ToolCallContext, ToolCallRequest, ToolExecutionResult } from '@jak-shield/shared';
 import { decide } from '@jak-shield/policy-engine';
-import { getLocalAiBooster, applyLocalAiAdvice, verifyCapability } from '@jak-shield/policy-engine';
+import { getLocalAiBooster, applyLocalAiAdvice, verifyCapability, decideCapTokenEnforcement } from '@jak-shield/policy-engine';
 import { classify, isClassifierConfigured } from '@jak-shield/openai-classifier';
 import { getAuditLogger } from '@jak-shield/audit-log';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
@@ -451,14 +451,24 @@ async function executeConnector(
       result: { success: false, error: `Tool '${req.toolName}' is not a registered connector. Use shield.evaluate_tool_call only.` },
     };
   }
-  // P1-18: when capability-token enforcement is opted in, a high-risk connector
-  // (DESTRUCTIVE / EXTERNAL_SIDE_EFFECT) reached via a plain ALLOW/REDACT —
-  // i.e. NOT already authorized by a signed override token or approval grant —
-  // must present a scoped, single-use capability token bound to this exact
-  // (tenant, toolName, args). verifyCapability burns the token on success, so
-  // an intercepted token cannot be replayed and a token minted for one call
-  // cannot authorize another. A missing/invalid token BLOCKS before execution.
-  const enforce = options.enforceCapabilityTokens ?? process.env.JAK_SHIELD_ENFORCE_CAP_TOKENS === '1';
+  // P1-18: a high-risk connector (DESTRUCTIVE / EXTERNAL_SIDE_EFFECT) reached
+  // via a plain ALLOW/REDACT — i.e. NOT already authorized by a signed override
+  // token or approval grant — must present a scoped, single-use capability token
+  // bound to this exact (tenant, toolName, args). verifyCapability burns the
+  // token on success, so an intercepted token cannot be replayed and a token
+  // minted for one call cannot authorize another. A missing/invalid token
+  // BLOCKS before execution.
+  //
+  // Default posture (P1-18 hostile re-verification): enforcement is DEFAULT-ON
+  // in production/hosted mode so a deployed Shield cannot silently execute a
+  // destructive connector with no token. The local single-tenant CLI / tests
+  // (NODE_ENV != 'production') keep the opt-IN behavior (set
+  // JAK_SHIELD_ENFORCE_CAP_TOKENS=1) so existing flows that execute high-risk
+  // connectors without a token are unaffected unless they explicitly opt in.
+  // An explicit JAK_SHIELD_ENFORCE_CAP_TOKENS=0 opts OUT even in production
+  // (escape hatch for a controlled local-style deploy). A caller may always
+  // override per-call via options.enforceCapabilityTokens.
+  const enforce = decideCapTokenEnforcement(options.enforceCapabilityTokens);
   const highRisk =
     tool.metadata.riskClass === ToolRiskClass.DESTRUCTIVE ||
     tool.metadata.riskClass === ToolRiskClass.EXTERNAL_SIDE_EFFECT;

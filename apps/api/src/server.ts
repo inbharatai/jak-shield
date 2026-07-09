@@ -4,6 +4,7 @@ import helmet from '@fastify/helmet';
 import cookie from '@fastify/cookie';
 import { createLogger } from '@jak-shield/shared';
 import { assertSigningSecretReady } from '@jak-shield/core';
+import { assertCapabilityPolicyReady } from '@jak-shield/policy-engine';
 import { registerAllConnectors } from '@jak-shield/connectors-bundle';
 import { getDurableSettingsStore } from '@jak-shield/approval-gateway';
 import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
@@ -42,6 +43,10 @@ const HOST = process.env.SHIELD_API_HOST ?? '127.0.0.1';
 async function main(): Promise<void> {
   // Fail-boot if production secrets aren't configured.
   assertSigningSecretReady();
+  // P1-18: fail closed if capability-token enforcement is ON (the production
+  // default) but the cap-token secret is the dev default — refuse to run with a
+  // guessable token-signing secret.
+  assertCapabilityPolicyReady();
   registerAllConnectors();
 
   // Inject the durable settings sink (Prisma when DATABASE_URL is set; else

@@ -15,6 +15,14 @@ import type { Evidence, PolicyDecision } from '@jak-shield/shared';
 
 const DEV_DEFAULT = 'dev-decision-hmac';
 
+/**
+ * P1-19: canonicalization version. Baked into BOTH the decision canonical and
+ * the risk-case canonical so a future v2 verifier can distinguish a v1 signature
+ * from a v2 one (and refuse the wrong version) rather than silently accepting a
+ * signature computed under a different canonicalization.
+ */
+export const RISK_CASE_CANONICAL_VERSION = 1;
+
 export function currentSecret(): Buffer {
   const env = process.env.JAK_SHIELD_DECISION_HMAC ?? process.env.JAK_SHIELD_JWT_SECRET ?? DEV_DEFAULT;
   return Buffer.from(env, 'utf8');
@@ -147,6 +155,13 @@ export interface RiskCaseCanonical {
    * pre-P1-19 cases (HMAC-only verification, back-compat).
    */
   findingsHash?: string;
+  /**
+   * P1-19: the count of findings bound into `findingsHash`. Bound into the
+   * signed canonical INDEPENDENTLY of the hash so a drop-to-`[]` (which makes
+   * `liveFindingsHash` undefined) is still detectable: the signed count is N,
+   * the live count is 0 → mismatch → reject. Absent on pre-P1-19 cases.
+   */
+  findingsCount?: number;
 }
 
 /**
@@ -170,19 +185,40 @@ export interface FindingCanonical {
  * Array order is preserved (a reordering is a mutation and must invalidate the
  * signature); keys are sorted by `stableStringify` so field order within a
  * finding does not matter.
+ *
+ * NaN/Infinity rejection: `JSON.stringify(NaN) === 'null'`, so without an
+ * explicit guard a `NaN` score and a `null` score hash IDENTICALLY — an attacker
+ * (or a buggy detector) could swap a real score for `NaN` without changing the
+ * hash. We refuse to hash a finding carrying a non-finite number in any
+ * load-bearing numeric field; the signer must reject such a case rather than
+ * emitting a signature over a degenerate value.
  */
+function assertFiniteFindingNumber(label: string, n: unknown): void {
+  if (typeof n !== 'number' || !Number.isFinite(n)) {
+    throw new Error(
+      `JAK Shield findings hash: non-finite numeric field "${label}" (got ${String(n)}). ` +
+        'Refusing to sign a case with NaN/Infinity in a finding projection.',
+    );
+  }
+}
+
 export function hashFindings(findings: FindingCanonical[]): string {
-  const projection = findings.map((f) => {
+  const projection = findings.map((f, i) => {
+    assertFiniteFindingNumber(`findings[${i}].score`, f.score);
     const o: Record<string, unknown> = {
       detectorPack: f.detectorPack,
       score: f.score,
       recommendedAction: f.recommendedAction,
-      signals: (f.signals ?? []).map((s) => ({
-        source: s.source,
-        detail: s.detail,
-        weight: s.weight,
-        confidence: s.confidence,
-      })),
+      signals: (f.signals ?? []).map((s, j) => {
+        assertFiniteFindingNumber(`findings[${i}].signals[${j}].weight`, s.weight);
+        assertFiniteFindingNumber(`findings[${i}].signals[${j}].confidence`, s.confidence);
+        return {
+          source: s.source,
+          detail: s.detail,
+          weight: s.weight,
+          confidence: s.confidence,
+        };
+      }),
     };
     if (f.safeAlternative !== undefined) o.safeAlternative = f.safeAlternative;
     if (f.compliance !== undefined) o.compliance = f.compliance;
@@ -193,6 +229,9 @@ export function hashFindings(findings: FindingCanonical[]): string {
 
 function canonicalRiskCase(c: RiskCaseCanonical): string {
   const obj: Record<string, unknown> = {
+    // P1-19: version the canonical so a v2 verifier never silently accepts a v1
+    // signature (or vice versa). Bumped only on a breaking canonical change.
+    canonicalVersion: RISK_CASE_CANONICAL_VERSION,
     artifactId: c.artifactId,
     score: c.score,
     recommendedAction: c.recommendedAction,
@@ -210,46 +249,90 @@ function canonicalRiskCase(c: RiskCaseCanonical): string {
       validators: e.validators,
     }));
   }
+  // P1-19: bind BOTH the findings hash AND the findings count. The hash covers
+  // the content; the count covers the cardinality. A drop-to-`[]` makes the live
+  // hash undefined (the count drops to 0) — binding the count lets the verifier
+  // reject a stripped case even via a second, independent channel.
   if (c.findingsHash !== undefined) obj.findingsHash = c.findingsHash;
+  if (c.findingsCount !== undefined) obj.findingsCount = c.findingsCount;
   return stableStringify(obj);
 }
 
 export function signRiskCase<C extends RiskCaseCanonical>(c: C): C {
-  // P1-19: bind the findings hash into the signed canonical. Read `findings`
-  // structurally (core must not depend on risk-detectors); if the caller passed
-  // a findingsHash already, honor it, otherwise compute it from the live
-  // findings (empty/absent findings → no findingsHash, matching pre-P1-19).
+  // P1-19: bind the findings hash AND count into the signed canonical. Read
+  // `findings` structurally (core must not depend on risk-detectors); if the
+  // caller passed a findingsHash already, honor it, otherwise compute it from
+  // the live findings (empty/absent findings → no findingsHash, matching
+  // pre-P1-19). The count is bound whenever a findingsHash is present so a
+  // drop-to-`[]` is detectable via cardinality even if the hash channel were
+  // somehow defeated.
   const liveFindings = (c as { findings?: FindingCanonical[] }).findings;
   const findingsHash = c.findingsHash ?? (liveFindings && liveFindings.length > 0 ? hashFindings(liveFindings) : undefined);
-  const sig = createHmac('sha256', currentSecret()).update(canonicalRiskCase({ ...c, findingsHash })).digest('hex');
-  return { ...c, findingsHash, signature: sig };
+  const findingsCount = c.findingsCount ?? (findingsHash !== undefined ? (liveFindings ?? []).length : undefined);
+  const sig = createHmac('sha256', currentSecret()).update(canonicalRiskCase({ ...c, findingsHash, findingsCount })).digest('hex');
+  return { ...c, findingsHash, findingsCount, signature: sig };
 }
 
 export function verifyRiskCaseSignature(c: RiskCaseCanonical & { signature?: string; findings?: FindingCanonical[] }): boolean {
   if (!c.signature) return false;
-  // P1-19: recompute the findings hash from the LIVE findings. If the case
-  // carries a signed findingsHash, the live hash MUST equal it — else findings
-  // were mutated (score edited, signal dropped, order changed) and the case no
-  // longer verifies, even if the verdict header is untouched.
-  const liveFindingsHash = c.findings && c.findings.length > 0 ? hashFindings(c.findings) : undefined;
+  // P1-19: recompute the findings hash AND count from the LIVE findings. If the
+  // case carries a signed findingsHash, the live state MUST match it — else
+  // findings were mutated (score edited, signal dropped, order changed, OR all
+  // findings stripped to `[]`) and the case no longer verifies, even if the
+  // verdict header is untouched.
+  //
+  // Drop-all evasion fix (previously a defect): the old check only rejected when
+  // BOTH signed and live hashes were defined. An attacker who replaced the
+  // entire `findings[]` with `[]` made the live hash undefined → the mismatch
+  // check was SKIPPED → the stripped case still verified. Now: if the signed
+  // case carries a findingsHash (signedFindingsHash !== undefined), the live
+  // findings MUST reproduce it. An empty live findings array (liveFindingsHash
+  // undefined) when a non-empty one was signed is a MISMATCH → reject. The bound
+  // signed findingsCount gives a second, independent rejection channel.
+  const liveFindings = c.findings ?? [];
+  const liveFindingsHash = liveFindings.length > 0 ? safeHashFindings(liveFindings) : undefined;
+  const liveFindingsCount = liveFindings.length;
   const signedFindingsHash = c.findingsHash;
+  const signedFindingsCount = c.findingsCount;
   const a = Buffer.from(c.signature, 'hex');
   for (const sec of [currentSecret(), previousSecret()]) {
     if (!sec) continue;
-    // The canonical at sign time included findingsHash iff it was present. For
-    // back-compat with pre-P1-19 cases (no findingsHash), compute the canonical
-    // WITHOUT it so the stored signature still matches.
-    const canonicalInput = signedFindingsHash !== undefined ? { ...c, findingsHash: signedFindingsHash } : { ...c };
+    // The canonical at sign time included findingsHash/count iff they were
+    // present. For back-compat with pre-P1-19 cases (no findingsHash), compute
+    // the canonical WITHOUT them so the stored signature still matches.
+    const canonicalInput =
+      signedFindingsHash !== undefined
+        ? { ...c, findingsHash: signedFindingsHash, findingsCount: signedFindingsCount }
+        : { ...c, findingsHash: undefined, findingsCount: undefined };
     const expected = createHmac('sha256', sec).update(canonicalRiskCase(canonicalInput)).digest('hex');
     const b = Buffer.from(expected, 'hex');
     if (a.length === b.length && timingSafeEqual(a, b)) {
-      if (signedFindingsHash !== undefined && liveFindingsHash !== undefined && signedFindingsHash !== liveFindingsHash) {
-        return false;
+      if (signedFindingsHash !== undefined) {
+        // A signed case MUST carry live findings that reproduce the signed hash.
+        if (liveFindingsHash === undefined) return false; // dropped to [] (or all-undefined) → reject
+        if (signedFindingsHash !== liveFindingsHash) return false; // content mutated → reject
+        // Cardinality channel: signed count must equal live count.
+        if (signedFindingsCount !== undefined && signedFindingsCount !== liveFindingsCount) return false;
       }
       return true;
     }
   }
   return false;
+}
+
+/**
+ * `hashFindings` throws on NaN/Infinity. During VERIFY a tampered/invalid case
+ * may carry non-finite numbers — that is itself evidence of tampering (or a
+ * degenerate detector), so verification must REJECT (return false) rather than
+ * propagate the throw. This wrapper converts a throwing hash into `undefined`
+ * so the caller's mismatch logic rejects the case cleanly.
+ */
+function safeHashFindings(findings: FindingCanonical[]): string | undefined {
+  try {
+    return hashFindings(findings);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

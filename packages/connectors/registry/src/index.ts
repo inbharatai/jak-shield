@@ -52,7 +52,7 @@ export async function runConnectorWithSanitization(
 
   // Record taint of the original (not-yet-sanitized) data so the policy engine
   // can detect if a future call reuses any of it as input to a sensitive sink.
-  recordTaint(context.sessionId ?? context.requestId, tool.metadata.name, result.data);
+  recordTaint(context.sessionId ?? context.requestId, tool.metadata.name, result.data, context.tenantId);
   // Re-record session-call now with output so attack-chain detection can do
   // data-flow analysis (output of step N → args of step N+1).
   recordSessionCall(context.sessionId ?? context.requestId, tool.metadata.name, result.data);

@@ -158,3 +158,123 @@ describe('P1-19 integration — a real scan() case verifies and detects tamperin
     expect(verifyRiskCaseSignature(tampered)).toBe(false);
   });
 });
+
+// ─── P1-19 hostile hardening (drop-all evasion, NaN, count, version, golden) ────
+// These tests target the evasions the original P1-19 implementation left open:
+//   - dropping ALL findings to [] made the live hash undefined → mismatch check
+//     skipped → stripped case still verified (the drop-all evasion).
+//   - JSON.stringify(NaN)==='null' so NaN and null collided in the hash.
+//   - no findings count / no canonical version / no frozen golden vector.
+describe('P1-19 hardening — drop-all evasion + NaN + count + version', () => {
+  beforeEach(() => { process.env.JAK_SHIELD_DECISION_HMAC = 'p19-test'; });
+  afterEach(() => { delete process.env.JAK_SHIELD_DECISION_HMAC; });
+
+  it('dropping ALL findings to [] INVALIDATES the signature (drop-all evasion fixed)', () => {
+    const signed = signRiskCase(baseCase());
+    expect(signed.findingsHash).toBeDefined();
+    expect(signed.findingsCount).toBe(2);
+    // Strip every finding — the old verifier accepted this; the hardened one must not.
+    const stripped: RiskCase = { ...signed, findings: [] } as RiskCase;
+    expect(verifyRiskCaseSignature(stripped)).toBe(false);
+  });
+
+  it('a signed case with findingsCount present but findings replaced by a different non-empty set invalidates', () => {
+    const signed = signRiskCase(baseCase());
+    // Replace with ONE different finding — count changes (2 → 1) AND hash changes.
+    const replaced: RiskCase = { ...signed, findings: [finding('scam', 0.55)] } as RiskCase;
+    expect(verifyRiskCaseSignature(replaced)).toBe(false);
+  });
+
+  it('buildRiskReport flags a drop-to-[] case as findingsTampered (report channel closed)', () => {
+    const signed = signRiskCase(baseCase());
+    const stripped = { ...signed, findings: [] } as RiskCase;
+    const report = buildRiskReport(stripped);
+    expect(report.findingsTampered).toBe(true);
+    expect(report.signatureValid).toBe(false);
+  });
+
+  it('signRiskCase refuses to sign a finding carrying NaN (no NaN-signing)', () => {
+    const withNaN = { ...baseCase(), findings: [{ ...finding('scam', NaN) }] } as RiskCase;
+    expect(() => signRiskCase(withNaN)).toThrow();
+  });
+
+  it('signRiskCase refuses to sign a finding carrying Infinity', () => {
+    const withInf = { ...baseCase(), findings: [{ ...finding('scam', 0.7), signals: [{ ...finding('scam', 0.7).signals[0]!, weight: Infinity }] }] } as RiskCase;
+    expect(() => signRiskCase(withInf)).toThrow();
+  });
+
+  it('a tampered case with NaN injected post-sign does not verify (verify rejects, not throws)', () => {
+    const signed = signRiskCase(baseCase());
+    const poisoned: RiskCase = { ...signed, findings: [{ ...signed.findings[0]!, score: NaN }, signed.findings[1]!] } as RiskCase;
+    // Must return false (reject), NOT throw — verify is a boolean predicate.
+    expect(() => verifyRiskCaseSignature(poisoned)).not.toThrow();
+    expect(verifyRiskCaseSignature(poisoned)).toBe(false);
+  });
+
+  it('NaN score and null score do NOT collide (NaN is rejected, null is not a valid number field either — both fail to verify when swapped in)', () => {
+    const signed = signRiskCase(baseCase());
+    // Swapping a real score for null invalidates (type/verdict mismatch in canonical).
+    const nulled: RiskCase = { ...signed, findings: [{ ...signed.findings[0]!, score: null as unknown as number }, signed.findings[1]!] } as RiskCase;
+    expect(verifyRiskCaseSignature(nulled)).toBe(false);
+  });
+
+  it('object-key reorder within a finding does not evade (stable stringify sorts keys)', () => {
+    const signed = signRiskCase(baseCase());
+    // Rebuild the same finding with keys emitted in a different order — must still verify.
+    const f0 = signed.findings[0]!;
+    const reorderedSignals = f0.signals.map((s) => ({
+      confidence: s.confidence, // reversed order
+      weight: s.weight,
+      detail: s.detail,
+      source: s.source,
+      validators: s.validators,
+    }));
+    const reordered: RiskCase = { ...signed, findings: [{ ...f0, signals: reorderedSignals }, signed.findings[1]!] } as RiskCase;
+    expect(verifyRiskCaseSignature(reordered)).toBe(true);
+  });
+
+  it('signals-array reorder within a finding INVALIDATES (array order is bound)', () => {
+    const signed = signRiskCase({
+      ...baseCase(),
+      findings: [{
+        detectorPack: 'scam',
+        artifactId: 'art-1',
+        signals: [
+          { source: 'scam:a', detail: 'd1', weight: 0.4, confidence: 0.9, validators: [] },
+          { source: 'scam:b', detail: 'd2', weight: 0.6, confidence: 0.8, validators: [] },
+        ],
+        score: 0.7,
+        recommendedAction: DecisionAction.ALLOW,
+        compliance: [],
+        disclaimer: 'x',
+      }, finding('tender-risk', 0.3)],
+    } as RiskCase);
+    const f0 = signed.findings[0]!;
+    const reordered: RiskCase = { ...signed, findings: [{ ...f0, signals: [f0.signals[1]!, f0.signals[0]!] }, signed.findings[1]!] } as RiskCase;
+    expect(verifyRiskCaseSignature(reordered)).toBe(false);
+  });
+
+  it('confidence mutation invalidates the signature', () => {
+    const signed = signRiskCase(baseCase());
+    const f0 = signed.findings[0]!;
+    const tampered: RiskCase = { ...signed, findings: [{ ...f0, signals: [{ ...f0.signals[0]!, confidence: 0.11 }] }, signed.findings[1]!] } as RiskCase;
+    expect(verifyRiskCaseSignature(tampered)).toBe(false);
+  });
+
+  it('a signed case carries findingsCount equal to findings.length', () => {
+    const signed = signRiskCase(baseCase());
+    expect(signed.findingsCount).toBe(signed.findings.length);
+    expect(signed.findingsCount).toBe(2);
+  });
+});
+
+// Separate-process golden vector: a FROZEN expected hash for a fixed finding
+// projection, asserted literally. A canonicalization regression (key order,
+// field set, version) changes this hash and fails the test. Captured from the
+// hardened implementation on 2026-07-09.
+describe('P1-19 golden vector — frozen canonicalization', () => {
+  it('a fixed finding projection hashes to the frozen golden value', () => {
+    const fixed = finding('scam', 0.7, 0.5);
+    expect(hashFindings([fixed])).toBe('d198814616ab6f77c570a44905fd91cbb546cb33a37bc6dc12f30ceb1c7c1eaa');
+  });
+});

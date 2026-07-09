@@ -16,6 +16,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { deriveLocalSecrets, signAuditEvent, verifyAuditEventSignature, hashAuditEntry, verifyAuditChainEntries, AUDIT_CHAIN_GENESIS, type AuditChainEntry } from '@jak-shield/core';
 import { issueCapability, verifyCapability } from '@jak-shield/policy-engine';
+// Cross-implementation KAT: the desktop shell carries a SELF-CONTAINED copy of
+// deriveLocalSecrets (it is a standalone packaged shell and cannot import
+// @jak-shield/core). The two copies MUST be byte-identical in salt + info label
+// or the desktop and core would derive different keys for the same root secret.
+// Import the desktop copy directly by path and assert equality.
+import { deriveLocalSecrets as deriveLocalSecretsDesktop } from '../../apps/desktop/src/secret-store.ts';
 
 describe('P1-22 deriveLocalSecrets — HKDF separation', () => {
   it('derives five keys, each 64 hex chars (32 bytes)', () => {
@@ -114,5 +120,41 @@ describe('P1-22 capability tokens — JAK_SHIELD_CAP_TOKEN_SECRET is its own key
     const t2 = issueCapability({ tenantId: 't', toolName: 'x', args: { a: 1 } });
     delete process.env.JAK_SHIELD_CAP_TOKEN_SECRET;
     expect(verifyCapability(t2, { tenantId: 't', toolName: 'x', args: { a: 1 } }).ok).toBe(false);
+  });
+});
+
+// ─── P1-22 cross-implementation KAT + versioned labels ──────────────────────────
+describe('P1-22 cross-implementation KAT — desktop copy == core copy', () => {
+  it('the desktop self-contained copy derives the SAME keys as core for the same root secret', () => {
+    const root = 'cross-impl-kat-root-2026-07-09';
+    const coreKeys = deriveLocalSecrets(root);
+    const desktopKeys = deriveLocalSecretsDesktop(root);
+    expect(desktopKeys).toEqual(coreKeys);
+  });
+
+  it('every concern key matches across the two implementations (no silent drift)', () => {
+    const root = 'kat-root';
+    const c = deriveLocalSecrets(root);
+    const d = deriveLocalSecretsDesktop(root);
+    expect(d.decisionHmac).toBe(c.decisionHmac);
+    expect(d.jwtSecret).toBe(c.jwtSecret);
+    expect(d.cookieSecret).toBe(c.cookieSecret);
+    expect(d.auditHmac).toBe(c.auditHmac);
+    expect(d.capTokenSecret).toBe(c.capTokenSecret);
+  });
+});
+
+describe('P1-22 versioned labels — v1 keys differ from the unversioned v0 keys', () => {
+  it('the v1 info label produces keys that differ from a hypothetical v0 (unversioned) label', async () => {
+    // This pins that the label IS versioned: if someone reverts to `jak-shield/<label>`,
+    // the keys change and this test catches the regression. We re-derive a v0 key
+    // inline (with the OLD unversioned label) and assert it differs from the v1 key.
+    const root = 'version-pinning-root';
+    const { hkdfSync } = await import('node:crypto');
+    const v1 = deriveLocalSecrets(root);
+    const ikm = Buffer.from(root, 'utf8');
+    const v0decision = Buffer.from(hkdfSync('sha256', ikm, 'jak-shield-local-v1', 'jak-shield/decision-hmac', 32)).toString('hex');
+    expect(v1.decisionHmac).not.toBe(v0decision);
+    expect(v1.decisionHmac).toMatch(/^[0-9a-f]{64}$/);
   });
 });

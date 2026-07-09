@@ -3,7 +3,9 @@ import { createServer } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createShieldServer, bootSettings } from './server.js';
 import { createLogger, UserRole } from '@jak-shield/shared';
-import { hasScope, validateApiKey } from '@jak-shield/auth';
+import { assertSigningSecretReady } from '@jak-shield/core';
+import { assertCapabilityPolicyReady } from '@jak-shield/policy-engine';
+import { hasScope, validateApiKey, roleFromScopes } from '@jak-shield/auth';
 import { setTenantContext, clearTenantContext } from './tenant-context.js';
 
 const log = createLogger('mcp-http');
@@ -32,6 +34,10 @@ async function getOrCreateTransport(tenantId: string): Promise<StreamableHTTPSer
 }
 
 async function main(): Promise<void> {
+  // P1-18: fail closed in production if the signing secret or the capability-
+  // token policy is missing/invalid (enforcement ON but cap-token secret is dev).
+  assertSigningSecretReady();
+  assertCapabilityPolicyReady();
   await bootSettings();
   const httpServer = createServer(async (req, res) => {
     if (req.url === '/health') {
@@ -50,6 +56,13 @@ async function main(): Promise<void> {
     }
 
     let tenantId = m[1] ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+    // P0-5: the RBAC role is derived from the AUTHENTICATED API key's scopes, not
+    // a hardcoded OPERATOR for every caller. The RBAC gate (enforceToolRole at
+    // server.ts:90) reads this ambient role: an `admin`-scoped key reaches the
+    // TENANT_ADMIN-gated tools (issue_capability_token, reopen_floodgate), and a
+    // non-admin invoke key stays OPERATOR (still correctly barred from admin-only
+    // tools). When auth is disabled (local mode), OPERATOR is the safe default.
+    let role: UserRole = UserRole.OPERATOR;
 
     if (REQUIRE_AUTH) {
       const authHeader = req.headers['authorization'];
@@ -78,9 +91,11 @@ async function main(): Promise<void> {
         return;
       }
       tenantId = v.tenantId;
+      // The role comes from the key, never from the client-supplied context.
+      role = v.role ?? roleFromScopes(v.scopes ?? []);
     }
 
-    setTenantContext({ tenantId, role: UserRole.OPERATOR });
+    setTenantContext({ tenantId, role });
     try {
       const transport = await getOrCreateTransport(tenantId);
       const chunks: Buffer[] = [];

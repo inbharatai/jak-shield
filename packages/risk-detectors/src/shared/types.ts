@@ -93,6 +93,10 @@ export interface RiskCase {
   /** P1-19: sha256 over the load-bearing projection of `findings[]`, bound into
    *  the signed canonical by `signRiskCase`. Stamped on every signed case. */
   findingsHash?: string;
+  /** P1-19: the count of findings bound into `findingsHash`, bound into the
+   *  signed canonical INDEPENDENTLY of the hash so a drop-to-`[]` (live hash
+   *  becomes undefined) is still detectable via cardinality. */
+  findingsCount?: number;
 }
 
 /**
