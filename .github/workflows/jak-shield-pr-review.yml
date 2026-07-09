@@ -34,7 +34,7 @@ jobs:
           corepack prepare pnpm@9.15.4 --activate
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile=false
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma client
         run: pnpm --filter @jak-shield/approval-gateway prisma generate

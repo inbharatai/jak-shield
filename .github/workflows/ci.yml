@@ -34,7 +34,23 @@ jobs:
           restore-keys: pnpm-${{ runner.os }}-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile=false
+        # Review item 15 — frozen lockfile: CI must fail if the lockfile is out
+        # of sync with package.json rather than silently rewriting it. This
+        # prevents a PR from shipping a dependency drift the lockfile never
+        # recorded.
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit production deps (fail on high/critical)
+        # Review item 15 — regression guard: the repo is at pnpm audit 0 (all 42
+        # Dependabot vulns fixed). Fail CI if a high/critical advisory re-enters
+        # the production dependency tree so it cannot ship unnoticed.
+        run: pnpm audit --prod --audit-level=high
+
+      - name: Audit all deps (informational, non-blocking)
+        # Review item 15 — surface dev-dep advisories too, but do not block: a
+        # dev-only moderate advisory should be visible without failing the gate.
+        continue-on-error: true
+        run: pnpm audit
 
       - name: Generate Prisma client
         run: pnpm --filter @jak-shield/approval-gateway prisma generate
