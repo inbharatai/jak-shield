@@ -25,6 +25,11 @@ export {
   saveTenantPolicyMode,
   loadTenantSecurityLevel,
   saveTenantSecurityLevel,
+  saveTenantSecurityStateFull,
+  loadTenantSecurityStateFull,
+  listTenantSecurityStates,
+  persistTenantSecurityState,
+  saveTenantSecurityStateChained,
   getCurrentSecurityLevel,
   setCurrentSecurityLevel,
   loadTenantReviews,
@@ -33,4 +38,5 @@ export {
   saveTenantSector,
   type SettingsStore,
   type RiskCaseReview,
+  type TenantSecurityState,
 } from './store.js';

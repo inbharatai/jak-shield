@@ -34,7 +34,14 @@
 import { AuditAction, AuditSeverity, ToolRiskClass } from '@jak-shield/shared';
 import { newAuditId, signAuditEvent, verifyAuditEventSignature, type AuditEventCanonical } from '@jak-shield/core';
 import type { SecurityLevel, FloodgateStatus } from './types.js';
-import { getCurrentSecurityLevel, setCurrentSecurityLevel, saveTenantSecurityLevel } from './store.js';
+import {
+  getCurrentSecurityLevel,
+  setCurrentSecurityLevel,
+  saveTenantSecurityStateChained,
+  persistTenantSecurityState,
+  listTenantSecurityStates,
+  type TenantSecurityState,
+} from './store.js';
 
 export const SECURITY_LEVELS: SecurityLevel[] = ['normal', 'strict', 'paranoid', 'floodgate'];
 
@@ -299,21 +306,39 @@ export interface SetSecurityLevelResult {
   status: FloodgateStatus;
 }
 
+/** Restrictiveness rank of a level (0=normal … 3=floodgate). A transition to a
+ *  rank >= the current rank is a TIGHTEN (fail-closed = commit in-memory now,
+ *  fire-and-forget the persist; if the persist later fails the level stays
+ *  tight). A transition to a LOWER rank is a LIFT (fail-closed = persist the
+ *  new state FIRST; only commit the in-memory lift if the durable write landed,
+ *  otherwise revert + return null so the effective level never lifts while the
+ *  durable record still says the tighter level). */
+function levelRank(level: SecurityLevel): number {
+  return SECURITY_LEVELS.indexOf(level);
+}
+
 /**
- * Set the security level. Updates the sync cache + write-throughs to the
+ * Set the security level. Updates the sync cache + write-throughs the FULL
+ * per-tenant state (level + reason + actor + enteredAt + blockedCount) to the
  * durable sink, stamps transition metadata, and emits signed audit events.
  * `reason` is required for the `floodgate` level (the lockdown must be
- * justified) and for any exit from `floodgate` (the reopen must be
- * justified); returns `null` to signal a validation failure so callers can
- * map it to an HTTP 400 / MCP error rather than throwing across the sync
- * decide() path.
+ * justified) and for any exit from `floodgate` (the reopen must be justified);
+ * returns `null` to signal a validation failure OR a fail-closed revert so
+ * callers can map it to an HTTP 400 / MCP error rather than throwing.
+ *
+ * Review item 9 — fail closed on a LIFT: if the durable persist throws, the
+ * in-memory effective level is NOT lifted (returns null). This closes the gap
+ * where a per-tenant Floodgate lockdown could be lifted in-memory while the
+ * durable record still held the tighter level (and a restart would re-impose
+ * it). Tightens commit in-memory immediately (the safe direction is to stay
+ * tight even if the best-effort persist later fails).
  */
-export function setSecurityLevel(
+export async function setSecurityLevel(
   to: SecurityLevel,
   reason: string | null,
   actor: string,
   tenantId = 'default',
-): SetSecurityLevelResult | null {
+): Promise<SetSecurityLevelResult | null> {
   const base = isBaseTenant(tenantId);
   const from = getSecurityLevel(tenantId);
   const needReason = to === 'floodgate' || from === 'floodgate';
@@ -322,35 +347,89 @@ export function setSecurityLevel(
   }
   const cleanReason = (reason ?? '').trim() || null;
   const ts = nowIso();
+  const tightening = levelRank(to) >= levelRank(from);
 
-  // P0-7: base tenants mutate the shared base cache + state (durable + restart-
-  // safe via the existing store path); non-base tenants mutate an isolated
-  // per-tenant override (durable write fire-and-forget; reverts to base on
-  // restart, which is the safe direction — a runtime escalation expires).
-  let target: SecurityLevelState;
-  let auditTenant: string;
   if (base) {
-    setCurrentSecurityLevel(to);
-    target = state;
-    auditTenant = BASE_TENANT;
-  } else {
-    const tid = tenantId as string;
-    let ov = overrides.get(tid);
-    if (!ov) {
-      ov = { level: from, state: freshState() };
-      overrides.set(tid, ov);
+    // Base tenants share the process-global cache + state; their level is also
+    // hydrated by loadSettings() → loadSecurityLevel on boot. We additionally
+    // persist the full state so the lockdown metadata survives restart.
+    if (tightening) {
+      setCurrentSecurityLevel(to); // commit in-memory (fail-closed = stay tight)
+      persistTenantSecurityState(fullStateToPersist(state, to, cleanReason, actor, ts, from), BASE_TENANT);
+    } else {
+      // LIFT — persist the new (lower) state FIRST; only commit if it lands.
+      try {
+        await saveTenantSecurityStateChained(fullStateToPersist(state, to, cleanReason, actor, ts, from), BASE_TENANT);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error('[jak-shield] base security-state lift persist failed (fail-closed):', err);
+        return null;
+      }
+      setCurrentSecurityLevel(to);
     }
-    ov.level = to;
-    target = ov.state;
-    auditTenant = tid;
-    // fire-and-forget durable write so a per-tenant level can survive a restart
-    // when the durable sink is configured; failures are logged in store.ts.
-    void saveTenantSecurityLevel(to, tid);
+    applyTransitionTo(state, from, to, cleanReason, actor, ts, BASE_TENANT);
+    return { from, to, status: getFloodgateStatus(tenantId) };
   }
 
+  // Non-base tenant: isolated override, durable full-state persist.
+  const tid = tenantId as string;
+  let ov = overrides.get(tid);
+  if (!ov) {
+    ov = { level: from, state: freshState() };
+    overrides.set(tid, ov);
+  }
+  if (tightening) {
+    ov.level = to; // commit in-memory (fail-closed = stay tight)
+    persistTenantSecurityState(fullStateToPersist(ov.state, to, cleanReason, actor, ts, from), tid);
+  } else {
+    try {
+      await saveTenantSecurityStateChained(fullStateToPersist(ov.state, to, cleanReason, actor, ts, from), tid);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(`[jak-shield] tenant ${tid} security-state lift persist failed (fail-closed):`, err);
+      return null;
+    }
+    ov.level = to;
+  }
+  applyTransitionTo(ov.state, from, to, cleanReason, actor, ts, tid);
+  return { from, to, status: getFloodgateStatus(tenantId) };
+}
+
+/** Build the full per-tenant state to persist for a transition. `blockedCount`
+ *  resets to 0 when entering floodgate; otherwise carries the running count
+ *  (per-block persistence would be too hot for the decide() path — the count is
+ *  snapshotted at each transition, which is the durable point). */
+function fullStateToPersist(
+  target: SecurityLevelState,
+  to: SecurityLevel,
+  reason: string | null,
+  actor: string,
+  enteredAt: string,
+  from: SecurityLevel,
+): TenantSecurityState {
+  const enteringFloodgate = from !== 'floodgate' && to === 'floodgate';
+  return {
+    level: to,
+    reason,
+    actor,
+    enteredAt,
+    blockedCount: enteringFloodgate ? 0 : target.blockedCallCount,
+  };
+}
+
+/** Mutate the in-memory transition metadata + emit the signed audit events. */
+function applyTransitionTo(
+  target: SecurityLevelState,
+  from: SecurityLevel,
+  to: SecurityLevel,
+  reason: string | null,
+  actor: string,
+  ts: string,
+  auditTenant: string,
+): void {
   target.enteredAt = ts;
   target.changedBy = actor;
-  target.reason = cleanReason;
+  target.reason = reason;
   if (from !== 'floodgate' && to === 'floodgate') {
     target.floodgateClosedAt = ts;
     target.blockedCallCount = 0;
@@ -358,12 +437,15 @@ export function setSecurityLevel(
   } else if (from === 'floodgate' && to !== 'floodgate') {
     target.floodgateClosedAt = null;
   }
-  emitTransition(target, from, to, cleanReason ?? '', actor, auditTenant);
-  return { from, to, status: getFloodgateStatus(tenantId) };
+  emitTransition(target, from, to, reason ?? '', actor, auditTenant);
 }
 
 /** Emergency close — jump straight to `floodgate`. Reason required. */
-export function closeFloodgate(reason: string, actor: string, tenantId = 'default'): SetSecurityLevelResult | null {
+export function closeFloodgate(
+  reason: string,
+  actor: string,
+  tenantId = 'default',
+): Promise<SetSecurityLevelResult | null> {
   return setSecurityLevel('floodgate', reason, actor, tenantId);
 }
 
@@ -374,9 +456,50 @@ export function reopenFloodgate(
   actor: string,
   target: SecurityLevel = 'paranoid',
   tenantId = 'default',
-): SetSecurityLevelResult | null {
-  if (getSecurityLevel(tenantId) !== 'floodgate') return null; // nothing to reopen
+): Promise<SetSecurityLevelResult | null> {
+  if (getSecurityLevel(tenantId) !== 'floodgate') return Promise.resolve(null); // nothing to reopen
   return setSecurityLevel(target, reason, actor, tenantId);
+}
+
+/**
+ * Eager boot hydration (review item 9). Repopulates the in-memory per-tenant
+ * override map from the durable store so a per-tenant Floodgate lockdown that
+ * was persisted before a restart is STILL in effect after the restart (the old
+ * behavior emptied the map on boot → every non-base tenant inherited base → a
+ * persisted lockdown silently lifted). Base tenants are skipped (their level is
+ * hydrated by `loadSettings()` → `loadSecurityLevel`). On hydration FAILURE the
+ * map is left empty (tenants inherit base); this matches the documented safe
+ * direction (a runtime escalation lapses to base on restart) and is logged so
+ * an operator can investigate — defaulting unknown tenants to floodgate would
+ * lock out tenants that were never locked (a self-inflicted DoS).
+ */
+export async function hydrateTenantSecurityOverrides(): Promise<void> {
+  let persisted: Array<TenantSecurityState & { tenantId: string }>;
+  try {
+    persisted = await listTenantSecurityStates();
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[jak-shield] tenant security-state hydration failed (tenants inherit base):', err);
+    return;
+  }
+  for (const s of persisted) {
+    if (isBaseTenant(s.tenantId)) continue; // base level comes from loadSettings()
+    // Reject a malformed / future-version entry: a `level` that is not a known
+    // SecurityLevel (e.g. persisted by a newer incompatible schema version, or a
+    // corrupt row) is SKIPPED rather than loaded as an invalid level that would
+    // break the decide() gate. The tenant then inherits the base posture (safe).
+    if (!(SECURITY_LEVELS as readonly string[]).includes(s.level)) continue;
+    overrides.set(s.tenantId, {
+      level: s.level,
+      state: {
+        ...freshState(),
+        enteredAt: s.enteredAt,
+        reason: s.reason,
+        changedBy: s.actor,
+        blockedCallCount: s.blockedCount,
+      },
+    });
+  }
 }
 
 /**

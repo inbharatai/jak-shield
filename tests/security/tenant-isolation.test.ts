@@ -63,9 +63,9 @@ afterEach(() => {
 });
 
 describe('P0-7 per-tenant floodgate isolation', () => {
-  it('tenant A closing ITS floodgate does NOT lock tenant B (hot path)', () => {
+  it('tenant A closing ITS floodgate does NOT lock tenant B (hot path)', async () => {
     // Tenant A closes its own floodgate (per-tenant override on 'tenantA').
-    const closed = closeFloodgate('incident: exfiltration in progress from prod DB', 'ops-a', 'tenantA');
+    const closed = await closeFloodgate('incident: exfiltration in progress from prod DB', 'ops-a', 'tenantA');
     expect(closed).not.toBeNull();
     expect(getSecurityLevel('tenantA')).toBe('floodgate');
     // Tenant B has no override → inherits the base posture (normal).
@@ -83,8 +83,8 @@ describe('P0-7 per-tenant floodgate isolation', () => {
     expect(b.rule).not.toBe('floodgate-blocked-call');
   });
 
-  it('the blocked-call counter + audit trail are per-tenant, not shared', () => {
-    closeFloodgate('incident: exfiltration in progress from prod DB', 'ops-a', 'tenantA');
+  it('the blocked-call counter + audit trail are per-tenant, not shared', async () => {
+    await closeFloodgate('incident: exfiltration in progress from prod DB', 'ops-a', 'tenantA');
 
     // A triggers a floodgate block; B (normal) does not.
     decide({ toolName: WRITE_TOOL, args: WRITE_ARGS, context: ctx('tenantA') });
@@ -96,21 +96,21 @@ describe('P0-7 per-tenant floodgate isolation', () => {
     expect(getRecentBlockedCalls('tenantB')).toHaveLength(0);
   });
 
-  it('reopen lifts ONLY the reopening tenant lockdown', () => {
-    closeFloodgate('incident: exfiltration in progress from prod DB', 'ops-a', 'tenantA');
-    closeFloodgate('incident: separate compromise in tenant B', 'ops-b', 'tenantB');
+  it('reopen lifts ONLY the reopening tenant lockdown', async () => {
+    await closeFloodgate('incident: exfiltration in progress from prod DB', 'ops-a', 'tenantA');
+    await closeFloodgate('incident: separate compromise in tenant B', 'ops-b', 'tenantB');
     expect(getFloodgateStatus('tenantA').locked).toBe(true);
     expect(getFloodgateStatus('tenantB').locked).toBe(true);
 
-    const r = reopenFloodgate('threat contained, verified no data left tenant A', 'admin-a', 'normal', 'tenantA');
+    const r = await reopenFloodgate('threat contained, verified no data left tenant A', 'admin-a', 'normal', 'tenantA');
     expect(r).not.toBeNull();
     expect(getFloodgateStatus('tenantA').locked).toBe(false);
     // B remains locked — A's reopen did not touch B.
     expect(getFloodgateStatus('tenantB').locked).toBe(true);
   });
 
-  it('per-tenant strict escalation applies only to the overriding tenant', () => {
-    setSecurityLevel('strict', 'tightening for tenant A incident response', 'ops-a', 'tenantA');
+  it('per-tenant strict escalation applies only to the overriding tenant', async () => {
+    await setSecurityLevel('strict', 'tightening for tenant A incident response', 'ops-a', 'tenantA');
     // HIGH-risk EXTERNAL_SIDE_EFFECT ALLOW under strict → REQUIRES_APPROVAL.
     // github.create_issue is EXTERNAL_SIDE_EFFECT (HIGH); TENANT_ADMIN passes
     // RBAC, so the base decision is ALLOW/REQUIRES_APPROVAL, then strict
@@ -124,17 +124,17 @@ describe('P0-7 per-tenant floodgate isolation', () => {
     expect((b.metadata?.securityLevel as string | undefined)).not.toBe('strict');
   });
 
-  it('base tenants (undefined / default / local) still share the global posture (local mode unchanged)', () => {
+  it('base tenants (undefined / default / local) still share the global posture (local mode unchanged)', async () => {
     // Closing on the base tenant locks every base read AND a non-overridden
     // real tenant inherits it (the platform default still applies).
-    closeFloodgate('incident: platform-wide exfiltration signal', 'ops', 'default');
+    await closeFloodgate('incident: platform-wide exfiltration signal', 'ops', 'default');
     expect(getFloodgateStatus().locked).toBe(true); // no-arg = base
     expect(getFloodgateStatus('default').locked).toBe(true);
     expect(getFloodgateStatus('local').locked).toBe(true);
     // A real tenant with no override inherits the base lockdown.
     expect(getFloodgateStatus('tenantC').locked).toBe(true);
     // But an explicit override on tenantC isolates it from the base.
-    setSecurityLevel('normal', 'tenant C cleared and isolated', 'admin-c', 'tenantC');
+    await setSecurityLevel('normal', 'tenant C cleared and isolated', 'admin-c', 'tenantC');
     expect(getFloodgateStatus('tenantC').locked).toBe(false);
     expect(getFloodgateStatus('default').locked).toBe(true); // base still locked
   });

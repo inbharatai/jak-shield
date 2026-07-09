@@ -63,7 +63,7 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(400).send({ error: 'bad_request', message: 'level must be one of: ' + SECURITY_LEVELS.join(', ') });
       }
       const ctx = req.auth!;
-      const result = setSecurityLevel(body.level, body.reason ?? null, ctx.userId ?? 'unknown', ctx.tenantId);
+      const result = await setSecurityLevel(body.level, body.reason ?? null, ctx.userId ?? 'unknown', ctx.tenantId);
       if (!result) {
         return reply.code(400).send({
           error: 'reason_required',
@@ -94,7 +94,7 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
       });
     }
     const ctx = req.auth!;
-    const result = closeFloodgate(body.reason, ctx.userId ?? 'unknown', ctx.tenantId);
+    const result = await closeFloodgate(body.reason, ctx.userId ?? 'unknown', ctx.tenantId);
     if (!result) {
       return reply.code(400).send({ error: 'reason_required', message: 'A reason of at least 8 characters is required to close the floodgate.' });
     }
@@ -128,7 +128,7 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(400).send({ error: 'bad_request', message: 'target must be normal, strict, or paranoid.' });
       }
       const ctx = req.auth!;
-      const result = reopenFloodgate(body.reason, ctx.userId ?? 'unknown', target, ctx.tenantId);
+      const result = await reopenFloodgate(body.reason, ctx.userId ?? 'unknown', target, ctx.tenantId);
       if (!result) {
         return reply.code(409).send({ error: 'not_locked', message: 'The floodgate is not currently closed — nothing to reopen.' });
       }

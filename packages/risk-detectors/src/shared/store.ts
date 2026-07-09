@@ -62,10 +62,36 @@ export interface SettingsStore {
   saveSector(sector: Sector, tenantId?: string): Promise<void>;
   loadSecurityLevel(tenantId?: string): Promise<SecurityLevel>;
   saveSecurityLevel(level: SecurityLevel, tenantId?: string): Promise<void>;
+  /**
+   * Full per-tenant security-level state (review item 9). Persisting the whole
+   * state — not just the level — so a per-tenant Floodgate lockdown (level +
+   * reason + actor + enteredAt + blockedCount) survives a restart and can be
+   * rehydrated. `loadTenantSecurityState` returns null when the tenant has no
+   * persisted override (inherit base); `listTenantSecurityStates` returns every
+   * persisted override (used for eager boot hydration).
+   */
+  loadTenantSecurityState(tenantId: string): Promise<TenantSecurityState | null>;
+  saveTenantSecurityState(state: TenantSecurityState, tenantId: string): Promise<void>;
+  listTenantSecurityStates(): Promise<Array<TenantSecurityState & { tenantId: string }>>;
   loadReviews(tenantId?: string): Promise<RiskCaseReview[]>;
   saveReview(review: RiskCaseReview, tenantId?: string): Promise<void>;
   /** Clear all stored settings + reviews (test/admin reset). */
   reset(tenantId?: string): Promise<void>;
+}
+
+/**
+ * The full per-tenant security-level state persisted durably (review item 9) so
+ * a Floodgate lockdown survives a process restart. `enteredAt` / `blockedCount`
+ * are restored on hydration; the in-process ring buffer + signed audit trail
+ * are runtime-only (re-emitted going forward).
+ */
+export interface TenantSecurityState {
+  level: SecurityLevel;
+  reason: string | null;
+  actor: string | null;
+  /** ISO timestamp of the last transition (null until a level is first set). */
+  enteredAt: string | null;
+  blockedCount: number;
 }
 
 const DEFAULT_WATCHLISTS: Watchlists = {
@@ -93,6 +119,7 @@ export class InMemorySettingsStore implements SettingsStore {
   private sector: Sector = 'general';
   private securityLevel: SecurityLevel = 'normal';
   private reviews: RiskCaseReview[] = [];
+  private tenantSecurityStates = new Map<string, TenantSecurityState>();
 
   async loadWatchlists(_tenantId?: string): Promise<Watchlists> {
     return { ...this.watchlists };
@@ -118,6 +145,16 @@ export class InMemorySettingsStore implements SettingsStore {
   async saveSecurityLevel(level: SecurityLevel, _tenantId?: string): Promise<void> {
     this.securityLevel = level;
   }
+  async loadTenantSecurityState(tenantId: string): Promise<TenantSecurityState | null> {
+    const s = this.tenantSecurityStates.get(tenantId);
+    return s ? { ...s } : null;
+  }
+  async saveTenantSecurityState(state: TenantSecurityState, tenantId: string): Promise<void> {
+    this.tenantSecurityStates.set(tenantId, { ...state });
+  }
+  async listTenantSecurityStates(): Promise<Array<TenantSecurityState & { tenantId: string }>> {
+    return Array.from(this.tenantSecurityStates.entries()).map(([tenantId, s]) => ({ ...s, tenantId }));
+  }
   async loadReviews(_tenantId?: string): Promise<RiskCaseReview[]> {
     return [...this.reviews];
   }
@@ -130,6 +167,7 @@ export class InMemorySettingsStore implements SettingsStore {
     this.sector = 'general';
     this.securityLevel = 'normal';
     this.reviews = [];
+    this.tenantSecurityStates.clear();
   }
 }
 
@@ -143,6 +181,7 @@ interface JsonFileShape {
   sector: Sector;
   securityLevel: SecurityLevel;
   reviews: RiskCaseReview[];
+  tenantSecurityStates: Array<TenantSecurityState & { tenantId: string }>;
 }
 
 export class JsonFileSettingsStore implements SettingsStore {
@@ -155,7 +194,7 @@ export class JsonFileSettingsStore implements SettingsStore {
   }
 
   private defaults(): JsonFileShape {
-    return { watchlists: { ...DEFAULT_WATCHLISTS }, policyMode: 'general', sector: 'general', securityLevel: 'normal', reviews: [] };
+    return { watchlists: { ...DEFAULT_WATCHLISTS }, policyMode: 'general', sector: 'general', securityLevel: 'normal', reviews: [], tenantSecurityStates: [] };
   }
 
   private async read(): Promise<JsonFileShape> {
@@ -169,6 +208,7 @@ export class JsonFileSettingsStore implements SettingsStore {
         sector: (parsed.sector as Sector) ?? 'general',
         securityLevel: (parsed.securityLevel as SecurityLevel) ?? 'normal',
         reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
+        tenantSecurityStates: Array.isArray(parsed.tenantSecurityStates) ? parsed.tenantSecurityStates : [],
       };
       return this.cache;
     } catch {
@@ -219,6 +259,21 @@ export class JsonFileSettingsStore implements SettingsStore {
   async saveSecurityLevel(level: SecurityLevel, _tenantId?: string): Promise<void> {
     const s = await this.read();
     await this.write({ ...s, securityLevel: level });
+  }
+  async loadTenantSecurityState(tenantId: string): Promise<TenantSecurityState | null> {
+    const s = await this.read();
+    const row = s.tenantSecurityStates.find((r) => r.tenantId === tenantId);
+    if (!row) return null;
+    return { level: row.level, reason: row.reason, actor: row.actor, enteredAt: row.enteredAt, blockedCount: row.blockedCount };
+  }
+  async saveTenantSecurityState(state: TenantSecurityState, tenantId: string): Promise<void> {
+    const s = await this.read();
+    const rest = s.tenantSecurityStates.filter((r) => r.tenantId !== tenantId);
+    await this.write({ ...s, tenantSecurityStates: [...rest, { ...state, tenantId }] });
+  }
+  async listTenantSecurityStates(): Promise<Array<TenantSecurityState & { tenantId: string }>> {
+    const s = await this.read();
+    return s.tenantSecurityStates.map((r) => ({ ...r }));
   }
   async loadReviews(_tenantId?: string): Promise<RiskCaseReview[]> {
     const s = await this.read();
@@ -463,6 +518,57 @@ export async function saveTenantSecurityLevel(level: SecurityLevel, tenantId?: s
   }
   await getSettingsStore().saveSecurityLevel(level, tenantId);
   if (tenantId === resolveTenantId(undefined)) setCurrentSecurityLevel(level);
+}
+
+/**
+ * Full per-tenant security-state persistence (review item 9). Writes the whole
+ * state (level + reason + actor + enteredAt + blockedCount) so a per-tenant
+ * Floodgate lockdown survives a restart. The `persistTenantSecurityState`
+ * variant chains the write through `pendingWrite` so a caller's
+ * `await flushSettings()` actually waits for the per-tenant state write to land
+ * (the old `void saveTenantSecurityLevel` was fire-and-forget OUTSIDE the
+ * pendingWrite chain, so the route's `await flushSettings()` did NOT await it).
+ */
+export async function saveTenantSecurityStateFull(state: TenantSecurityState, tenantId: string): Promise<void> {
+  await getSettingsStore().saveTenantSecurityState(state, tenantId);
+}
+
+export async function loadTenantSecurityStateFull(tenantId: string): Promise<TenantSecurityState | null> {
+  return getSettingsStore().loadTenantSecurityState(tenantId);
+}
+
+/** Eager boot hydration: every persisted per-tenant override, for repopulating
+ *  the in-memory override map so a lockdown survives restart (review item 9). */
+export async function listTenantSecurityStates(): Promise<Array<TenantSecurityState & { tenantId: string }>> {
+  return getSettingsStore().listTenantSecurityStates();
+}
+
+/** Fire-and-forget full-state persist chained through `pendingWrite` so
+ *  `await flushSettings()` awaits it. Errors are logged, not thrown (a failing
+ *  sink must not break the sync control path; fail-closed is handled in
+ *  security-level.ts for the lift case via the awaited path). */
+export function persistTenantSecurityState(state: TenantSecurityState, tenantId: string): void {
+  const store = getSettingsStore();
+  pendingWrite = pendingWrite
+    .then(() => store.saveTenantSecurityState(state, tenantId))
+    .catch((err) => {
+      // eslint-disable-next-line no-console
+      console.error('[jak-shield] tenant security-state persist failed:', err);
+    });
+}
+
+/** Awaitable full-state persist chained through `pendingWrite` (serialized with
+ *  other writes) that REJECTS on sink failure — used by the fail-closed LIFT
+ *  path in `setSecurityLevel`: the caller awaits this, and if it rejects the
+ *  in-memory level is NOT lifted (the lockdown stays). Contrast with
+ *  `persistTenantSecurityState` (fire-and-forget, for tightens). */
+export function saveTenantSecurityStateChained(state: TenantSecurityState, tenantId: string): Promise<void> {
+  const store = getSettingsStore();
+  return new Promise<void>((resolve, reject) => {
+    pendingWrite = pendingWrite
+      .then(() => store.saveTenantSecurityState(state, tenantId))
+      .then(() => resolve(), reject);
+  });
 }
 
 export async function loadTenantReviews(tenantId?: string): Promise<RiskCaseReview[]> {

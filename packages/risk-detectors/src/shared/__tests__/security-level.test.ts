@@ -88,8 +88,8 @@ describe('setSecurityLevel transitions', () => {
     expect(st.blockedCallCount).toBe(0);
   });
 
-  it('transitions normal→strict and records metadata + audit', () => {
-    const r = setSecurityLevel('strict', 'routine tightening', 'user-1');
+  it('transitions normal→strict and records metadata + audit', async () => {
+    const r = await setSecurityLevel('strict', 'routine tightening', 'user-1');
     expect(r).not.toBeNull();
     expect(r?.to).toBe('strict');
     expect(getSecurityLevel()).toBe('strict');
@@ -102,14 +102,14 @@ describe('setSecurityLevel transitions', () => {
     expect(trail[0].details).toMatchObject({ from: 'normal', to: 'strict', reason: 'routine tightening' });
   });
 
-  it('rejects floodgate close without a reason (>=8 chars)', () => {
-    expect(closeFloodgate('short', 'user-1')).toBeNull();
+  it('rejects floodgate close without a reason (>=8 chars)', async () => {
+    await expect(closeFloodgate('short', 'user-1')).resolves.toBeNull();
     expect(getSecurityLevel()).toBe('normal');
-    expect(closeFloodgate('', 'user-1')).toBeNull();
+    await expect(closeFloodgate('', 'user-1')).resolves.toBeNull();
   });
 
-  it('closeFloodgate locks, resets blocked counter, emits ENTERED + CHANGED', () => {
-    const r = closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('closeFloodgate locks, resets blocked counter, emits ENTERED + CHANGED', async () => {
+    const r = await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     expect(r?.to).toBe('floodgate');
     expect(getFloodgateStatus().locked).toBe(true);
     expect(getFloodgateStatus().floodgateClosedAt).not.toBeNull();
@@ -119,25 +119,25 @@ describe('setSecurityLevel transitions', () => {
     expect(actions).not.toContain('FLOODGATE_EXITED');
   });
 
-  it('reopenFloodgate requires a reason and drops to paranoid by default', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
-    expect(reopenFloodgate('no', 'admin-1')).toBeNull(); // too short
+  it('reopenFloodgate requires a reason and drops to paranoid by default', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
+    await expect(reopenFloodgate('no', 'admin-1')).resolves.toBeNull(); // too short
     expect(getFloodgateStatus().locked).toBe(true);
-    const r = reopenFloodgate('threat contained, returning to high alert', 'admin-1');
+    const r = await reopenFloodgate('threat contained, returning to high alert', 'admin-1');
     expect(r?.to).toBe('paranoid');
     expect(getFloodgateStatus().locked).toBe(false);
     const actions = getFloodgateAuditTrail().map((e) => e.action);
     expect(actions).toContain('FLOODGATE_EXITED');
   });
 
-  it('reopenFloodgate is a no-op when not locked', () => {
-    expect(reopenFloodgate('not locked anyway', 'admin-1')).toBeNull();
+  it('reopenFloodgate is a no-op when not locked', async () => {
+    await expect(reopenFloodgate('not locked anyway', 'admin-1')).resolves.toBeNull();
   });
 });
 
 describe('recordFloodgateBlock', () => {
-  it('increments counter + ring buffer + emits signed FLOODGATE_BLOCKED_CALL', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('increments counter + ring buffer + emits signed FLOODGATE_BLOCKED_CALL', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     recordFloodgateBlock({ toolName: 'shell.run', riskClass: ToolRiskClass.EXTERNAL_SIDE_EFFECT, rule: 'floodgate-blocked-call', tenantId: 't1', reason: 'floodgate closed' });
     recordFloodgateBlock({ toolName: 'postgres.query', riskClass: ToolRiskClass.WRITE, rule: 'floodgate-blocked-call', tenantId: 't1', reason: 'floodgate closed' });
     const st = getFloodgateStatus();
@@ -149,8 +149,8 @@ describe('recordFloodgateBlock', () => {
     expect(blocked[0].resource).toBe('tool:shell.run');
   });
 
-  it('caps the ring buffer at 100', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('caps the ring buffer at 100', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     for (let i = 0; i < 120; i++) {
       recordFloodgateBlock({ toolName: `tool-${i}`, riskClass: ToolRiskClass.WRITE, rule: 'floodgate-blocked-call', tenantId: 't1', reason: 'floodgate closed' });
     }
@@ -161,8 +161,8 @@ describe('recordFloodgateBlock', () => {
 });
 
 describe('signed audit trail integrity', () => {
-  it('every event verifies; tampering breaks the signature', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('every event verifies; tampering breaks the signature', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     recordFloodgateBlock({ toolName: 'shell.run', riskClass: ToolRiskClass.EXTERNAL_SIDE_EFFECT, rule: 'floodgate-blocked-call', tenantId: 't1', reason: 'floodgate closed' });
     const v = verifyFloodgateAuditTrail();
     expect(v.total).toBeGreaterThan(0);
@@ -187,7 +187,7 @@ describe('durability — restart while floodgate closed stays closed', () => {
     const sink = new JsonFileSettingsStore(path);
     setSettingsStore(sink);
     await loadSettings();
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     await flushSettings();
     // Simulate a restart: drop the singleton + re-hydrate from the file.
     __resetSettingsForTests();
@@ -200,7 +200,7 @@ describe('durability — restart while floodgate closed stays closed', () => {
   it('InMemory sink round-trips a level', async () => {
     setSettingsStore(new InMemorySettingsStore());
     await loadSettings();
-    setSecurityLevel('paranoid', 'elevated posture', 'user-2');
+    await setSecurityLevel('paranoid', 'elevated posture', 'user-2');
     await flushSettings();
     __resetSettingsForTests();
     setSettingsStore(new InMemorySettingsStore()); // fresh in-memory = defaults

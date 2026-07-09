@@ -14,7 +14,7 @@
  * single-tenant / CLI / MCP-stdio path.
  */
 import { PrismaClient } from '@prisma/client';
-import type { SettingsStore, RiskCaseReview, Watchlists, PolicyMode, Sector, SecurityLevel } from '@jak-shield/risk-detectors';
+import type { SettingsStore, RiskCaseReview, Watchlists, PolicyMode, Sector, SecurityLevel, TenantSecurityState } from '@jak-shield/risk-detectors';
 import { getPrisma } from './client.js';
 import { createLogger } from '@jak-shield/shared';
 
@@ -114,6 +114,65 @@ export class PrismaSettingsStore implements SettingsStore {
       create: { tenantId: resolved, level },
       update: { level },
     });
+  }
+
+  /**
+   * Full per-tenant security-state durability (review item 9). The level +
+   * reason + actor + enteredAt + blockedCount are upserted into
+   * `SecurityLevelSetting` so a per-tenant Floodgate lockdown survives a
+   * restart and can be rehydrated by `hydrateTenantSecurityOverrides`. The
+   * `version` column is bumped on every write so a stale writer (e.g. a second
+   * process that hasn't seen the latest transition) can detect a clobber.
+   */
+  async loadTenantSecurityState(tid: string): Promise<TenantSecurityState | null> {
+    const row = await this.prisma.securityLevelSetting.findUnique({ where: { tenantId: tid } });
+    if (!row) return null;
+    return {
+      level: row.level as SecurityLevel,
+      reason: row.reason ?? null,
+      actor: row.actor ?? null,
+      enteredAt: row.enteredAt ? row.enteredAt.toISOString() : null,
+      blockedCount: row.blockedCount ?? 0,
+    };
+  }
+
+  async saveTenantSecurityState(state: TenantSecurityState, tid: string): Promise<void> {
+    const resolved = await this.ensureTenant(tid);
+    await this.prisma.securityLevelSetting.upsert({
+      where: { tenantId: resolved },
+      create: {
+        tenantId: resolved,
+        level: state.level,
+        reason: state.reason,
+        actor: state.actor,
+        enteredAt: state.enteredAt ? new Date(state.enteredAt) : null,
+        blockedCount: state.blockedCount,
+        version: 1,
+      },
+      update: {
+        level: state.level,
+        reason: state.reason,
+        actor: state.actor,
+        enteredAt: state.enteredAt ? new Date(state.enteredAt) : null,
+        blockedCount: state.blockedCount,
+        // optimistic-concurrency bump; a stale process writing an older
+        // transition still lands, but the bumped version lets a reader detect
+        // that a newer write occurred after its snapshot.
+        version: { increment: 1 },
+      },
+    });
+  }
+
+  async listTenantSecurityStates(): Promise<Array<TenantSecurityState & { tenantId: string }>> {
+    const rows = await this.prisma.securityLevelSetting.findMany();
+    return rows.map((r) => ({
+      tenantId: r.tenantId,
+      level: r.level as SecurityLevel,
+      reason: r.reason ?? null,
+      actor: r.actor ?? null,
+      enteredAt: r.enteredAt ? r.enteredAt.toISOString() : null,
+      blockedCount: r.blockedCount ?? 0,
+    }));
   }
 
   async loadReviews(tid?: string): Promise<RiskCaseReview[]> {

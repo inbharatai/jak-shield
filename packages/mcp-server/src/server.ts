@@ -10,7 +10,7 @@ import { createLogger, UserRole } from '@jak-shield/shared';
 import { evaluateAndMaybeExecute, makeContext } from './evaluate.js';
 import { getTenantContext } from './tenant-context.js';
 import { getDurableSettingsStore } from '@jak-shield/approval-gateway';
-import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
+import { setSettingsStore, loadSettings, hydrateTenantSecurityOverrides } from '@jak-shield/risk-detectors';
 
 const log = createLogger('mcp-server');
 
@@ -49,6 +49,16 @@ export async function bootSettings(): Promise<void> {
   } catch (err) {
     // A failed hydration must not stop the server — fresh defaults are used.
     log.error('settings hydration failed, using defaults', (err as Error).message);
+  }
+  // Review item 9: rehydrate every persisted per-tenant security-level override
+  // so a per-tenant Floodgate lockdown that was durable before a restart is
+  // STILL in effect after the restart (without this the override map is empty
+  // on boot and every non-base tenant inherits base → a lockdown silently
+  // lifts). Failures are logged inside the helper (tenants inherit base).
+  try {
+    await hydrateTenantSecurityOverrides();
+  } catch (err) {
+    log.error('tenant security-state hydration failed', (err as Error).message);
   }
 }
 

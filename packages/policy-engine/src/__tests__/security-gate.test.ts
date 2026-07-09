@@ -68,8 +68,8 @@ describe('applySecurityLevelGate (pure)', () => {
     expect(r.floodgateBlocked).toBe(false);
   });
 
-  it('floodgate: flips a WRITE ALLOW → BLOCK + reports block info', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: flips a WRITE ALLOW → BLOCK + reports block info', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const r = applySecurityLevelGate(allowDec('allow', RiskLevel.LOW), req('filesystem.write'));
     expect(r.decision.action).toBe(DecisionAction.BLOCK);
     expect(r.decision.rule).toBe(FLOODGATE_BLOCK_RULE);
@@ -80,24 +80,24 @@ describe('applySecurityLevelGate (pure)', () => {
     expect(r.blockInfo?.riskClass).toBe(ToolRiskClass.WRITE);
   });
 
-  it('floodgate: flips REDACT on a non-read → BLOCK', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: flips REDACT on a non-read → BLOCK', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const d: PolicyDecision = { action: DecisionAction.REDACT, risk: RiskLevel.HIGH, reason: 'pii', rule: 'dlp-input-redact', redactedArgs: {} };
     const r = applySecurityLevelGate(d, req('gmail.send_email'));
     expect(r.decision.action).toBe(DecisionAction.BLOCK);
     expect(r.decision.rule).toBe(FLOODGATE_BLOCK_RULE);
   });
 
-  it('floodgate: flips REQUIRES_APPROVAL on a non-read → BLOCK', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: flips REQUIRES_APPROVAL on a non-read → BLOCK', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const d: PolicyDecision = { action: DecisionAction.REQUIRES_APPROVAL, risk: RiskLevel.HIGH, reason: 'needs approval', rule: 'payment' };
     const r = applySecurityLevelGate(d, req('submit_payment'));
     expect(r.decision.action).toBe(DecisionAction.BLOCK);
     expect(r.decision.rule).toBe(FLOODGATE_BLOCK_RULE);
   });
 
-  it('floodgate: leaves a pre-existing BLOCK untouched (own rule kept)', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: leaves a pre-existing BLOCK untouched (own rule kept)', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const d: PolicyDecision = { action: DecisionAction.BLOCK, risk: RiskLevel.CRITICAL, reason: 'drop', rule: 'dangerous-sql' };
     const r = applySecurityLevelGate(d, req('postgres.query', { sql: 'DROP TABLE t' }));
     expect(r.decision.action).toBe(DecisionAction.BLOCK);
@@ -106,52 +106,52 @@ describe('applySecurityLevelGate (pure)', () => {
     expect(r.decision.metadata?.securityLevel).toBe('floodgate');
   });
 
-  it('floodgate: read-only ALLOW passes (annotated, not blocked)', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: read-only ALLOW passes (annotated, not blocked)', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const r = applySecurityLevelGate(allowDec(), req('filesystem.read'));
     expect(r.decision.action).toBe(DecisionAction.ALLOW);
     expect(r.floodgateBlocked).toBe(false);
     expect(r.decision.metadata?.securityLevel).toBe('floodgate');
   });
 
-  it('paranoid: hard-blocks a DESTRUCTIVE ALLOW', () => {
-    setSecurityLevel('paranoid', 'elevated posture', 'user-2');
+  it('paranoid: hard-blocks a DESTRUCTIVE ALLOW', async () => {
+    await setSecurityLevel('paranoid', 'elevated posture', 'user-2');
     const r = applySecurityLevelGate(allowDec('allow', RiskLevel.LOW), req('github.merge_pr'));
     expect(r.decision.action).toBe(DecisionAction.BLOCK);
     expect(r.decision.rule).toBe(SECURITY_LEVEL_BLOCK_RULE);
     expect(r.decision.risk).toBe(RiskLevel.CRITICAL);
   });
 
-  it('paranoid: escalates a WRITE ALLOW → REQUIRES_APPROVAL', () => {
-    setSecurityLevel('paranoid', 'elevated posture', 'user-2');
+  it('paranoid: escalates a WRITE ALLOW → REQUIRES_APPROVAL', async () => {
+    await setSecurityLevel('paranoid', 'elevated posture', 'user-2');
     const r = applySecurityLevelGate(allowDec('allow', RiskLevel.LOW), req('filesystem.write'));
     expect(r.decision.action).toBe(DecisionAction.REQUIRES_APPROVAL);
     expect(r.decision.rule).toBe(SECURITY_LEVEL_APPROVAL_RULE);
   });
 
-  it('paranoid: escalates an EXTERNAL_SIDE_EFFECT ALLOW → REQUIRES_APPROVAL', () => {
-    setSecurityLevel('paranoid', 'elevated posture', 'user-2');
+  it('paranoid: escalates an EXTERNAL_SIDE_EFFECT ALLOW → REQUIRES_APPROVAL', async () => {
+    await setSecurityLevel('paranoid', 'elevated posture', 'user-2');
     const r = applySecurityLevelGate(allowDec('allow', RiskLevel.LOW), req('slack.send_message'));
     expect(r.decision.action).toBe(DecisionAction.REQUIRES_APPROVAL);
     expect(r.decision.rule).toBe(SECURITY_LEVEL_APPROVAL_RULE);
   });
 
-  it('paranoid: read-only ALLOW passes (annotated)', () => {
-    setSecurityLevel('paranoid', 'elevated posture', 'user-2');
+  it('paranoid: read-only ALLOW passes (annotated)', async () => {
+    await setSecurityLevel('paranoid', 'elevated posture', 'user-2');
     const r = applySecurityLevelGate(allowDec(), req('filesystem.read'));
     expect(r.decision.action).toBe(DecisionAction.ALLOW);
     expect(r.decision.metadata?.securityLevel).toBe('paranoid');
   });
 
-  it('strict: escalates a HIGH-risk ALLOW → REQUIRES_APPROVAL', () => {
-    setSecurityLevel('strict', 'routine tightening for the day', 'user-3');
+  it('strict: escalates a HIGH-risk ALLOW → REQUIRES_APPROVAL', async () => {
+    await setSecurityLevel('strict', 'routine tightening for the day', 'user-3');
     const r = applySecurityLevelGate(allowDec('allow', RiskLevel.HIGH), req('http.post'));
     expect(r.decision.action).toBe(DecisionAction.REQUIRES_APPROVAL);
     expect(r.decision.rule).toBe(SECURITY_LEVEL_APPROVAL_RULE);
   });
 
-  it('strict: does NOT escalate a LOW-risk ALLOW', () => {
-    setSecurityLevel('strict', 'routine tightening for the day', 'user-3');
+  it('strict: does NOT escalate a LOW-risk ALLOW', async () => {
+    await setSecurityLevel('strict', 'routine tightening for the day', 'user-3');
     const r = applySecurityLevelGate(allowDec('allow', RiskLevel.LOW), req('filesystem.read'));
     expect(r.decision.action).toBe(DecisionAction.ALLOW);
     expect(r.decision.metadata?.securityLevel).toBe('strict');
@@ -166,15 +166,15 @@ describe('security-gate via decide() (integration)', () => {
     expect(d.metadata?.securityLevel).toBeUndefined();
   });
 
-  it('floodgate: read-only ALLOW passes (annotated)', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: read-only ALLOW passes (annotated)', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const d = decide(req('filesystem.read', { path: 'data.txt' }));
     expect(d.action).toBe(DecisionAction.ALLOW);
     expect(d.metadata?.securityLevel).toBe('floodgate');
   });
 
-  it('floodgate: a WRITE path (filesystem.write) is hard-blocked + recorded', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: a WRITE path (filesystem.write) is hard-blocked + recorded', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const d = decide(req('filesystem.write', { path: '/tmp/a', content: 'x' }));
     expect(d.action).toBe(DecisionAction.BLOCK);
     expect(d.rule).toBe(FLOODGATE_BLOCK_RULE);
@@ -184,17 +184,17 @@ describe('security-gate via decide() (integration)', () => {
     expect(getRecentBlockedCalls()).toHaveLength(1);
   });
 
-  it('floodgate: a critical rule (DROP TABLE) keeps its own rule, annotated', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('floodgate: a critical rule (DROP TABLE) keeps its own rule, annotated', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const d = decide(req('postgres.query', { sql: 'DROP TABLE users' }));
     expect(d.action).toBe(DecisionAction.BLOCK);
     expect(d.rule).toBe('dangerous-sql');
     expect(d.metadata?.securityLevel).toBe('floodgate');
   });
 
-  it('floodgate block is never pausable (pause does not lift it)', () => {
+  it('floodgate block is never pausable (pause does not lift it)', async () => {
     const r = req('filesystem.write', { path: '/tmp/a', content: 'x' });
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const pause = beginPause({
       tenantId: r.context.tenantId, sessionId: r.context.sessionId, scope: 'tenant', durationMs: 60000,
       reason: 'temporary maintenance window for testing pause-vs-floodgate',
@@ -207,9 +207,9 @@ describe('security-gate via decide() (integration)', () => {
     expect(d.metadata?.paused).not.toBe(true);
   });
 
-  it('reopen drops the lockdown (write ALLOWs again)', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
-    reopenFloodgate('threat contained, returning to normal ops', 'admin-1', 'normal');
+  it('reopen drops the lockdown (write ALLOWs again)', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
+    await reopenFloodgate('threat contained, returning to normal ops', 'admin-1', 'normal');
     // filesystem.write /tmp/a triggers filesystem-sandbox (requires_approval)
     // under normal — assert the floodgate gate is no longer blocking: the rule
     // is NOT floodgate-blocked-call.
@@ -218,16 +218,16 @@ describe('security-gate via decide() (integration)', () => {
     expect(getFloodgateStatus().locked).toBe(false);
   });
 
-  it('noTracking: floodgate blocks but does not record the block', () => {
-    closeFloodgate('incident: exfiltration in progress', 'operator-1');
+  it('noTracking: floodgate blocks but does not record the block', async () => {
+    await closeFloodgate('incident: exfiltration in progress', 'operator-1');
     const d = decide(req('filesystem.write', { path: '/tmp/a', content: 'x' }), { noTracking: true });
     expect(d.action).toBe(DecisionAction.BLOCK);
     expect(d.rule).toBe(FLOODGATE_BLOCK_RULE);
     expect(getFloodgateStatus().blockedCallCount).toBe(0);
   });
 
-  it('paranoid: a DESTRUCTIVE call is hard-blocked via decide() (TENANT_ADMIN bypasses RBAC)', () => {
-    setSecurityLevel('paranoid', 'elevated posture', 'user-2');
+  it('paranoid: a DESTRUCTIVE call is hard-blocked via decide() (TENANT_ADMIN bypasses RBAC)', async () => {
+    await setSecurityLevel('paranoid', 'elevated posture', 'user-2');
     const d = decide(req('github.merge_pr', { pr: 1 }));
     expect(d.action).toBe(DecisionAction.BLOCK);
     expect(d.rule).toBe(SECURITY_LEVEL_BLOCK_RULE);

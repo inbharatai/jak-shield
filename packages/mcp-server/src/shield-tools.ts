@@ -1268,7 +1268,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { level: SecurityLevel; reason: string; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      const result = setSecurityLevel(i.level, i.reason, ctx.userId, ctx.tenantId);
+      const result = await setSecurityLevel(i.level, i.reason, ctx.userId, ctx.tenantId);
       if (!result) {
         return { ok: false, code: 'REASON_REQUIRED', reason: 'A reason of at least 8 characters is required to enter or exit floodgate mode.' };
       }
@@ -1298,7 +1298,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { reason: string; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      const result = closeFloodgate(i.reason, ctx.userId, ctx.tenantId);
+      const result = await closeFloodgate(i.reason, ctx.userId, ctx.tenantId);
       if (!result) {
         return { ok: false, code: 'REASON_REQUIRED', reason: 'A reason of at least 8 characters is required to close the floodgate.' };
       }
@@ -1329,7 +1329,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { reason: string; target: SecurityLevel; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      const result = reopenFloodgate(i.reason, ctx.userId, i.target, ctx.tenantId);
+      const result = await reopenFloodgate(i.reason, ctx.userId, i.target, ctx.tenantId);
       if (!result) {
         return { ok: false, code: 'NOT_LOCKED', reason: 'The floodgate is not currently closed — nothing to reopen.' };
       }

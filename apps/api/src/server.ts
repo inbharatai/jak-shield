@@ -7,7 +7,7 @@ import { assertSigningSecretReady } from '@jak-shield/core';
 import { assertCapabilityPolicyReady, setTokenConsumptionStore } from '@jak-shield/policy-engine';
 import { registerAllConnectors } from '@jak-shield/connectors-bundle';
 import { getDurableSettingsStore, PrismaTokenConsumptionStore } from '@jak-shield/approval-gateway';
-import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
+import { setSettingsStore, loadSettings, hydrateTenantSecurityOverrides } from '@jak-shield/risk-detectors';
 import { httpRequestCounter } from '@jak-shield/observability';
 import { approvalsRoutes } from './routes/approvals.js';
 import { auditRoutes } from './routes/audit.js';
@@ -64,6 +64,14 @@ async function main(): Promise<void> {
     await loadSettings();
   } catch (err) {
     log.error('settings hydration failed, using defaults', (err as Error).message);
+  }
+  // Review item 9: rehydrate persisted per-tenant security-level overrides so a
+  // per-tenant Floodgate lockdown survives a restart (without this the override
+  // map is empty on boot → non-base tenants inherit base → lockdown lifts).
+  try {
+    await hydrateTenantSecurityOverrides();
+  } catch (err) {
+    log.error('tenant security-state hydration failed', (err as Error).message);
   }
 
   const app = Fastify({ logger: false });
