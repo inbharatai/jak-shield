@@ -10,6 +10,10 @@ export interface AuditEntry {
   resource?: string;
   details: Record<string, unknown>;
   timestamp: string;
+  /** Tamper-evident hash chain (P1-10): hash of the previous entry. */
+  prevHash?: string;
+  /** Tamper-evident HMAC over this entry's canonical form + prevHash (P1-10). */
+  hash?: string;
 }
 
 export interface AuditSink {

@@ -5,14 +5,61 @@ import type { PolicyDecision, ToolCallContext, ToolExecutionResult } from '@jak-
 import { defineTool, registerConnectorTool, type ConnectorTool } from '@jak-shield/connectors-registry';
 import { getSandboxRoot } from '@jak-shield/policy-engine';
 
-function safePath(p: string): string {
+// P1-11: the sandbox root is resolved to its REALPATH once (cached per lexical
+// root) so symlink/junction escape is caught by comparing the realpath of each
+// target — not just a lexical `path.relative` check, which a symlink inside the
+// sandbox pointing outside (`ln -s /etc/passwd sandbox/escape`) defeats.
+const realRootCache = new Map<string, string>();
+async function realRoot(root: string): Promise<string> {
+  const cached = realRootCache.get(root);
+  if (cached) return cached;
+  const real = await fs.realpath(root);
+  realRootCache.set(root, real);
+  return real;
+}
+
+/**
+ * Resolve `p` to a path that is verifiably inside the sandbox, checking BOTH:
+ *   - lexical containment (`..` traversal), and
+ *   - realpath containment: resolve the deepest EXISTING ancestor of the target
+ *     via realpath and confirm it is under the real sandbox root, then re-attach
+ *     any non-existent tail components and re-verify lexical containment.
+ * Throws if either check fails. Used by read / write / delete / list.
+ */
+async function safePath(p: string): Promise<string> {
   const root = getSandboxRoot();
   const resolved = path.resolve(root, p.replace(/^[\/\\]+/, ''));
   const rel = path.relative(root, resolved);
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error(`filesystem: refusing to access path outside sandbox: ${p}`);
   }
-  return resolved;
+  const rRoot = await realRoot(root);
+  let dir = resolved;
+  const tail: string[] = [];
+  // Walk up to the deepest existing ancestor, then re-attach the remainder.
+  for (;;) {
+    let real: string;
+    try {
+      real = await fs.realpath(dir);
+    } catch {
+      tail.unshift(path.basename(dir));
+      const parent = path.dirname(dir);
+      if (parent === dir) throw new Error(`filesystem: cannot resolve ancestor for: ${p}`);
+      dir = parent;
+      continue;
+    }
+    const rrel = path.relative(rRoot, real);
+    if (rrel.startsWith('..') || path.isAbsolute(rrel)) {
+      throw new Error(`filesystem: realpath escapes sandbox: ${p}`);
+    }
+    let final = real;
+    for (const seg of tail) final = path.join(final, seg);
+    const frel = path.relative(rRoot, final);
+    if (frel.startsWith('..') || path.isAbsolute(frel)) {
+      throw new Error(`filesystem: path escapes sandbox after realpath: ${p}`);
+    }
+    return final;
+  }
 }
 
 const readTool: ConnectorTool = {
@@ -26,7 +73,7 @@ const readTool: ConnectorTool = {
   async execute(args, _ctx: ToolCallContext, _decision: PolicyDecision): Promise<ToolExecutionResult> {
     const p = String(args['path'] ?? '');
     try {
-      const file = safePath(p);
+      const file = await safePath(p);
       const data = await fs.readFile(file, 'utf-8');
       return { success: true, data };
     } catch (err) {
@@ -48,7 +95,7 @@ const writeTool: ConnectorTool = {
     const p = String(args['path'] ?? '');
     const content = String(args['content'] ?? '');
     try {
-      const file = safePath(p);
+      const file = await safePath(p);
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.writeFile(file, content, 'utf-8');
       return { success: true, data: `wrote ${content.length} bytes to ${p}` };
@@ -67,7 +114,7 @@ const deleteTool: ConnectorTool = {
   async execute(args): Promise<ToolExecutionResult> {
     const p = String(args['path'] ?? '');
     try {
-      const file = safePath(p);
+      const file = await safePath(p);
       await fs.unlink(file);
       return { success: true, data: `deleted ${p}` };
     } catch (err) {
@@ -84,7 +131,7 @@ const listTool: ConnectorTool = {
   async execute(args): Promise<ToolExecutionResult> {
     const p = String(args['path'] ?? '.');
     try {
-      const dir = safePath(p);
+      const dir = await safePath(p);
       const entries = await fs.readdir(dir);
       return { success: true, data: entries.join('\n') };
     } catch (err) {

@@ -20,6 +20,7 @@
     "@jak-shield/mcp-server": "workspace:*",
     "@jak-shield/connectors-bundle": "workspace:*",
     "@jak-shield/connectors-registry": "workspace:*",
+    "@jak-shield/observability": "workspace:*",
     "@jak-shield/api": "workspace:*"
   },
   "devDependencies": {

@@ -850,6 +850,9 @@ importers:
       '@jak-shield/mcp-server':
         specifier: workspace:*
         version: link:../packages/mcp-server
+      '@jak-shield/observability':
+        specifier: workspace:*
+        version: link:../packages/observability
       '@jak-shield/policy-engine':
         specifier: workspace:*
         version: link:../packages/policy-engine

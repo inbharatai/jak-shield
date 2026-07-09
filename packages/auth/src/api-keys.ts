@@ -79,9 +79,20 @@ export async function listApiKeys(tenantId: string) {
   });
 }
 
-export async function revokeApiKey(id: string): Promise<void> {
+/**
+ * Revoke an API key scoped to `tenantId` (P1-16). Previously this revoked by
+ * global `id` alone — a tenant could revoke ANOTHER tenant's key by guessing
+ * its id (IDOR). Now the update is constrained to the caller's tenant; a miss
+ * (wrong id OR id belonging to another tenant) revokes nothing and returns
+ * false so the route can 404.
+ */
+export async function revokeApiKey(id: string, tenantId: string): Promise<boolean> {
   const prisma = getPrisma();
-  await prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() } });
+  const result = await prisma.apiKey.updateMany({
+    where: { id, tenantId },
+    data: { revokedAt: new Date() },
+  });
+  return result.count > 0;
 }
 
 export interface ApiKeyValidation {

@@ -144,6 +144,13 @@ export interface DecisionProvenance {
   anomaly?: { detected: boolean; score: number; baseline?: number; observed?: number };
   /** Cross-call chain analysis. */
   chain?: { matched: string | null; recentTools: string[] };
+  /**
+   * Detector packs that threw during `scan()` (P1-9). A failing pack no longer
+   * silently disappears: its absence is a recorded gap in the case. The scan
+   * still fails OPEN (one bad pack must not sink the whole scan), but the
+   * failure is now auditable instead of swallowed by an empty `catch {}`.
+   */
+  packErrors?: Array<{ pack: string; error: string }>;
 }
 
 export interface Evidence {

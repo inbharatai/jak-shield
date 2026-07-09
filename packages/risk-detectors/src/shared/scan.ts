@@ -164,6 +164,7 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
 
   const packs = selectDetectors(artifact.kind as ArtifactKind, options.packs);
   const findings: RiskFinding[] = [];
+  const packErrors: Array<{ pack: string; error: string }> = [];
   for (const pack of packs) {
     try {
       const finding = await pack.run(artifact, { watchlists, tenantId: options.tenantId, registry: options.registry, corporateRegistry: options.corporateRegistry, bidHistory: options.bidHistory });
@@ -175,9 +176,12 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
       }
       finding.artifactId = artifactId;
       findings.push(finding);
-    } catch {
-      // A single failing pack must not sink the whole scan; the absence of its
-      // finding is itself a gap the case's (possibly empty) findings reflect.
+    } catch (err) {
+      // P1-9: a single failing pack must not sink the whole scan (fail OPEN for
+      // availability), but its failure is now RECORDED on the case instead of
+      // being swallowed by an empty catch. The gap is auditable: a reader of
+      // the case can see which pack produced no finding and why.
+      packErrors.push({ pack: pack.name, error: (err as Error).message ?? String(err) });
     }
   }
 
@@ -192,6 +196,7 @@ export async function scan(artifact: ArtifactRef, options: ScanOptions = {}): Pr
     evidence,
     decidedBy: `scan:${packs.map((p) => p.name).join(',') || 'none'}`,
     aggregateRiskScore: Math.min(1, score),
+    ...(packErrors.length ? { packErrors } : {}),
   };
 
   const caseId = newId('case');

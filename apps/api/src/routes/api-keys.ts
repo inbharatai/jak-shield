@@ -21,9 +21,12 @@ export const apiKeyRoutes: FastifyPluginAsync = async (app) => {
     return created; // contains plaintext key — show once.
   });
 
-  app.delete('/:id', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)] }, async (req) => {
+  app.delete('/:id', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    await revokeApiKey(id);
+    // P1-16: revoke is tenant-scoped — a miss means the key is gone or belongs
+    // to another tenant; either way the caller must not learn it ever existed.
+    const revoked = await revokeApiKey(id, req.auth!.tenantId);
+    if (!revoked) return reply.code(404).send({ error: 'not_found' });
     return { ok: true };
   });
 

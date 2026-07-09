@@ -45,6 +45,17 @@ export const PLANS = {
 } as const;
 type PlanId = keyof typeof PLANS;
 
+/** P1-17: tier ordering so self-serve UPGRADE vs DOWNGRADE can be distinguished. */
+const PLAN_TIER: Record<PlanId, number> = { FREE: 0, PRO: 1, ENTERPRISE: 2 };
+
+/** P1-17: is a plan change an UPGRADE (higher tier)? Exported so the gate
+ *  decision is unit-testable without a database (the DB-backed route handler
+ *  uses this + the Stripe/env gate). Downgrades (incl. cancel → FREE) are not
+ *  upgrades and are allowed self-serve. */
+export function isPlanUpgrade(from: PlanId, to: PlanId): boolean {
+  return (PLAN_TIER[to] ?? 0) > (PLAN_TIER[from] ?? 0);
+}
+
 function periodStart(): Date {
   const now = new Date();
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -87,13 +98,47 @@ export const billingRoutes: FastifyPluginAsync = async (app) => {
     async (req, reply) => {
       const body = req.body as { plan: PlanId };
       if (!PLANS[body.plan]) return reply.code(400).send({ error: 'unknown_plan' });
+
+      // P1-17: a TENANT_ADMIN must NOT be able to self-serve UPGRADE their plan
+      // (e.g. FREE -> ENTERPRISE) — that grants higher quotas for free. Self-serve
+      // DOWNGRADES (incl. cancel to FREE) are allowed; UPGRADES must come through
+      // a verified Stripe checkout (the webhook sets the plan) unless explicitly
+      // permitted by SHIELD_BILLING_ALLOW_SELF_UPGRADE=1 (dev / local installs).
+      const tenantId = req.auth!.tenantId;
       const prisma = getPrisma();
+      const existing = await prisma.subscription.findUnique({ where: { tenantId } });
+      const currentPlan = (existing?.plan as PlanId) ?? 'FREE';
+      const currentTier = PLAN_TIER[currentPlan] ?? 0;
+      const targetTier = PLAN_TIER[body.plan] ?? 0;
+      const isUpgrade = targetTier > currentTier;
+      const allowSelfUpgrade = process.env.SHIELD_BILLING_ALLOW_SELF_UPGRADE === '1';
+      if (isUpgrade && !allowSelfUpgrade) {
+        return reply.code(403).send({
+          error: 'upgrade_requires_stripe',
+          message: 'Self-serve plan upgrades are not allowed. Complete a Stripe checkout to change to a higher plan.',
+          from: currentPlan,
+          to: body.plan,
+        });
+      }
+
       const sub = await prisma.subscription.upsert({
-        where: { tenantId: req.auth!.tenantId },
-        create: { tenantId: req.auth!.tenantId, plan: body.plan, status: 'ACTIVE' },
+        where: { tenantId },
+        create: { tenantId, plan: body.plan, status: 'ACTIVE' },
         update: { plan: body.plan },
       });
-      await prisma.tenant.update({ where: { id: req.auth!.tenantId }, data: { plan: body.plan } });
+      await prisma.tenant.update({ where: { id: tenantId }, data: { plan: body.plan } }).catch(() => undefined);
+
+      // Audit the change (the previous handler did not audit plan changes at all).
+      try {
+        await getAuditLogger().log({
+          tenantId,
+          userId: req.auth!.userId,
+          action: AuditAction.SUBSCRIPTION_UPDATED,
+          severity: isUpgrade ? AuditSeverity.WARN : AuditSeverity.INFO,
+          resource: `subscription:${tenantId}`,
+          details: { from: currentPlan, to: body.plan, self_serve: true, upgrade: isUpgrade },
+        });
+      } catch { /* audit must not block a legitimate plan change */ }
       return sub;
     },
   );

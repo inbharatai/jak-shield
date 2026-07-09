@@ -62,9 +62,17 @@ export async function listInvitations(tenantId: string) {
   });
 }
 
-export async function revokeInvitation(id: string): Promise<void> {
+/**
+ * Revoke (delete) an invitation scoped to `tenantId` (P1-16). Previously this
+ * deleted by global `id` alone — a tenant could revoke ANOTHER tenant's
+ * invitation by guessing its id (IDOR). Now the delete is constrained to the
+ * caller's tenant; a miss (wrong id OR id belonging to another tenant) deletes
+ * nothing and returns false so the route can 404.
+ */
+export async function revokeInvitation(id: string, tenantId: string): Promise<boolean> {
   const prisma = getPrisma();
-  await prisma.invitation.delete({ where: { id } });
+  const result = await prisma.invitation.deleteMany({ where: { id, tenantId } });
+  return result.count > 0;
 }
 
 export interface AcceptInvitationInput {

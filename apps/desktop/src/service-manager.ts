@@ -16,6 +16,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { createWriteStream, mkdirSync, existsSync, type WriteStream } from 'node:fs';
+import { createServer, type Server } from 'node:net';
 import { apiServerPath, dashboardLaunch, dataDir, nodeExecutable, mcpStdioPath } from './paths.js';
 import { loadOrCreateSecret } from './secret-store.js';
 
@@ -31,6 +32,26 @@ export interface ServiceStatus {
 
 const API_PORT = Number(process.env.JAK_SHIELD_API_PORT ?? 4100);
 const DASH_PORT = Number(process.env.JAK_SHIELD_DASH_PORT ?? 3000);
+
+// P1-12: a 'running' service that fails this many CONSECUTIVE health polls is
+// declared 'crashed' (was previously left 'running' — an honest-state bug). 2
+// gives a 4s grace window so a single transient miss under load does not flap,
+// while a genuinely hung/dead service is crashed within ~4s instead of never.
+const HEALTH_FAIL_THRESHOLD = 2;
+
+/**
+ * P1-13: detect whether `port` is already bound on 127.0.0.1 before spawning,
+ * so a second JAK Shield instance (or another app on the fixed 4100/3000 ports)
+ * is reported honestly as a collision instead of spawning a doomed child that
+ * dies with an opaque EADDRINUSE.
+ */
+function portInUse(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv: Server = createServer();
+    srv.once('error', () => resolve(true)); // EADDRINUSE → in use
+    srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(false)));
+  });
+}
 
 function logStream(name: string): WriteStream {
   const dir = join(dataDir(), 'logs');
@@ -50,6 +71,8 @@ export class ServiceManager extends EventEmitter {
   private apiStartedAt = 0;
   private dashStartedAt = 0;
   private dashMissing = false;
+  private apiFailCount = 0;
+  private dashFailCount = 0;
 
   get status(): ServiceStatus {
     return {
@@ -62,8 +85,25 @@ export class ServiceManager extends EventEmitter {
   }
 
   async start(): Promise<void> {
-    await Promise.all([this.startApi(), this.startDashboard()]);
+    // P1-13: detect a port collision (another instance / another app on the
+    // fixed 4100/3000 ports) BEFORE spawning. A colliding service is reported
+    // honestly as 'crashed' with a port-collision reason instead of spawning a
+    // doomed child that dies with an opaque EADDRINUSE.
+    const [apiCollide, dashCollide] = await Promise.all([portInUse(API_PORT), portInUse(DASH_PORT)]);
+    await Promise.all([
+      apiCollide ? this.markCollision('api', API_PORT) : this.startApi(),
+      dashCollide ? this.markCollision('dashboard', DASH_PORT) : this.startDashboard(),
+    ]);
     this.startHealthPoll();
+  }
+
+  /** P1-13: report a port collision honestly without spawning a doomed child. */
+  private markCollision(which: 'api' | 'dashboard', port: number): void {
+    if (which === 'api') this.apiState = 'crashed';
+    else this.dashState = 'crashed';
+    this.emit('status', this.status);
+    this.emit('crash', which, 'port-collision');
+    console.error(`[jak-shield] ${which} port ${port} already in use — not spawning (collision).`);
   }
 
   private apiEnv(): Record<string, string> {
@@ -97,10 +137,18 @@ export class ServiceManager extends EventEmitter {
     this.apiStartedAt = Date.now();
     this.emit('status', this.status);
     this.apiProc = spawn(nodeExecutable(), [apiServerPath()], { env: this.apiEnv(), windowsHide: true });
+    // P1-12: capture THIS child so a stale 'exit'/'error' from a PREVIOUSLY
+    // killed child cannot clobber a respawned child's state. When the health
+    // poll crashes a hung service it SIGKILLs the proc and sets apiProc=null;
+    // restart() then spawns a fresh child. The killed child's 'exit' fires
+    // asynchronously and can land AFTER the respawn — without this guard it
+    // would null the new apiProc and mark the healthy respawn 'crashed'.
+    const proc = this.apiProc;
     this.apiLog = logStream('api');
-    this.apiProc.stdout?.pipe(this.apiLog);
-    this.apiProc.stderr?.pipe(this.apiLog);
+    proc.stdout?.pipe(this.apiLog);
+    proc.stderr?.pipe(this.apiLog);
     const onGone = (code: number | null) => {
+      if (this.apiProc !== proc) return; // stale exit from a previous child — ignore
       this.apiState = this.shuttingDown ? 'stopped' : 'crashed';
       this.apiProc = null;
       this.emit('status', this.status);
@@ -145,10 +193,14 @@ export class ServiceManager extends EventEmitter {
     this.dashStartedAt = Date.now();
     this.emit('status', this.status);
     this.dashProc = spawn(nodeExecutable(), [launch.script, ...launch.args], { env: dashEnv, cwd: launch.cwd, windowsHide: true });
+    // P1-12: same stale-exit guard as startApi — a previously killed dashboard
+    // child's late 'exit' must not clobber a respawned dashboard's state.
+    const proc = this.dashProc;
     this.dashLog = logStream('dashboard');
-    this.dashProc.stdout?.pipe(this.dashLog);
-    this.dashProc.stderr?.pipe(this.dashLog);
+    proc.stdout?.pipe(this.dashLog);
+    proc.stderr?.pipe(this.dashLog);
     const onGone = (code: number | null) => {
+      if (this.dashProc !== proc) return; // stale exit from a previous child — ignore
       this.dashState = this.shuttingDown ? 'stopped' : 'crashed';
       this.dashProc = null;
       this.emit('status', this.status);
@@ -164,11 +216,39 @@ export class ServiceManager extends EventEmitter {
   private startHealthPoll(): void {
     this.pollTimer = setInterval(async () => {
       const apiUp = await this.check(`http://127.0.0.1:${API_PORT}/health`);
-      const dashUp = await this.check(`http://127.0.0.1:${DASH_PORT}/`);
+      const dashUp = this.dashMissing ? false : await this.check(`http://127.0.0.1:${DASH_PORT}/`);
       const prevApi = this.apiState;
       const prevDash = this.dashState;
-      if (this.apiState !== 'crashed') this.apiState = apiUp ? 'running' : this.apiState === 'running' ? 'running' : 'starting';
-      if (this.dashState !== 'crashed') this.dashState = dashUp ? 'running' : this.dashState === 'running' ? 'running' : 'starting';
+      // P1-12: a 'running' service that fails its health check is NOT healthy.
+      // After HEALTH_FAIL_THRESHOLD consecutive misses, transition honestly to
+      // 'crashed' (and kill a hung-but-alive process); a single transient miss
+      // is tolerated to avoid flapping. 'starting' stays 'starting' until the
+      // 20s deadline below honestly marks it crashed. Previously a down
+      // 'running' service was left 'running' forever (the lie).
+      if (this.apiState !== 'crashed') {
+        if (apiUp) { this.apiFailCount = 0; this.apiState = 'running'; }
+        else if (this.apiState === 'running') {
+          this.apiFailCount++;
+          if (this.apiFailCount >= HEALTH_FAIL_THRESHOLD) {
+            this.apiState = 'crashed';
+            this.apiFailCount = 0;
+            if (this.apiProc) { try { this.apiProc.kill('SIGKILL'); } catch { /* already gone */ } this.apiProc = null; }
+            this.emit('crash', 'api', -1);
+          }
+        } else { this.apiState = 'starting'; }
+      }
+      if (this.dashState !== 'crashed') {
+        if (dashUp) { this.dashFailCount = 0; this.dashState = 'running'; }
+        else if (this.dashState === 'running') {
+          this.dashFailCount++;
+          if (this.dashFailCount >= HEALTH_FAIL_THRESHOLD) {
+            this.dashState = 'crashed';
+            this.dashFailCount = 0;
+            if (this.dashProc) { try { this.dashProc.kill('SIGKILL'); } catch { /* already gone */ } this.dashProc = null; }
+            this.emit('crash', 'dashboard', -1);
+          }
+        } else { this.dashState = 'starting'; }
+      }
       // Honest deadline: if a service is still 'starting' after 20s, it is NOT
       // up — mark it crashed (and kill a stuck-but-alive process so it cannot
       // linger). This replaces the previous empty if-body that lied "starting".
@@ -218,19 +298,23 @@ export class ServiceManager extends EventEmitter {
     this.emit('status', this.status);
   }
 
-  /** Restart a single service after a crash. Restarts ONLY that service. */
+  /**
+   * Restart a single service. Restarts ONLY that service. P1-12: a crashed
+   * service (proc null / state 'crashed') is exactly the case that NEEDS a
+   * restart, so the previous early-returns when `apiProc`/`dashProc` was null
+   * (which made restart a no-op after a crash) are gone. stopOne(null) is a
+   * no-op, so this works whether the service is alive or already gone.
+   */
   async restart(which: 'api' | 'dashboard'): Promise<void> {
     // Treat the stop as intentional so the child's 'exit' handler reports
     // 'stopped' (not 'crashed') and does NOT emit a spurious crash event.
     if (which === 'api') {
-      if (!this.apiProc) return;
       this.shuttingDown = true;
-      await this.stopOne(this.apiProc);
+      if (this.apiProc) await this.stopOne(this.apiProc);
       this.apiProc = null;
       this.shuttingDown = false;
       await this.startApi();
     } else {
-      if (!this.dashProc && !this.dashMissing) return;
       this.shuttingDown = true;
       if (this.dashProc) await this.stopOne(this.dashProc);
       this.dashProc = null;

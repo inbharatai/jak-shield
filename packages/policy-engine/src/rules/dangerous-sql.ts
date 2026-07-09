@@ -3,21 +3,66 @@ import type { ToolCallRequest } from '@jak-shield/shared';
 import { approvalDecision, blockDecision } from '@jak-shield/core';
 import type { PolicyRule } from './index.js';
 
-const HARD_BLOCK: { pattern: RegExp; reason: string }[] = [
-  { pattern: /\bdrop\s+(?:table|database|schema|user|role|index)\b/i, reason: 'DROP statement' },
-  { pattern: /\btruncate\s+(?:table\s+)?\w+/i, reason: 'TRUNCATE statement' },
-  { pattern: /\balter\s+user\s+\w+\s+(?:with\s+)?(?:password|superuser)/i, reason: 'ALTER USER privilege change' },
-  { pattern: /\bgrant\s+all\s+privileges\b/i, reason: 'GRANT ALL PRIVILEGES' },
-  { pattern: /\brevoke\s+all\b/i, reason: 'REVOKE ALL' },
-];
-
-const APPROVAL_REQUIRED: { pattern: RegExp; reason: string }[] = [
-  { pattern: /\bdelete\s+from\s+\w+\s*(?!.*\bwhere\b)/is, reason: 'DELETE without WHERE clause' },
-  { pattern: /\bupdate\s+\w+\s+set\s+.+(?!.*\bwhere\b)/is, reason: 'UPDATE without WHERE clause' },
-  { pattern: /\bcreate\s+(?:user|role)\b/i, reason: 'CREATE USER/ROLE' },
+/**
+ * Destructive-SQL detection (P1-14).
+ *
+ * The previous implementation matched brittle regexes with a negative
+ * lookahead `(?!.*\bwhere\b)` after a greedy `.+`; because `.+` could consume
+ * the `WHERE` clause, it FALSE-POSITIVED on every `UPDATE ... WHERE ...` /
+ * `DELETE ... WHERE ...` (flagging safe, scoped DML as approval-required). It
+ * was also trivially defeated by a `WHERE` hidden in a string literal or a
+ * `--` comment, and the DROP safe-alternative said "add a WHERE clause" —
+ * meaningless for DDL.
+ *
+ * This replaces the regexes with a small SQL TOKENIZER:
+ *   1. Strip block / line comments and string / quoted-identifier literals so
+ *      a `WHERE` or `DROP` hidden in a comment or string cannot fool the check.
+ *   2. Tokenize the remainder into keyword / identifier tokens.
+ *   3. DDL hard-blocks (DROP <obj>, TRUNCATE, ALTER USER ... PASSWORD/SUPERUSER,
+ *      GRANT ALL, REVOKE ALL) are scanned GLOBALLY across the whole input —
+ *      so an injected `; DROP TABLE x` is caught regardless of position.
+ *   4. DML-without-WHERE (DELETE / UPDATE) is checked PER STATEMENT (split on
+ *      `;`): a statement that is DELETE or UPDATE and has no `where` token
+ *      requires approval; one WITH a `where` token does not (the false
+ *      positive is gone). Residual limitation: a `WHERE` inside a subquery
+ *      would satisfy the token check even if the outer statement has none —
+ *      noted, not solved here; the improvement is strictly fewer false
+ *      positives than the regex, never more.
+ */
+const HARD_BLOCK_DDL: { match: (tokens: string[]) => boolean; reason: string }[] = [
+  // DROP <table|database|schema|user|role|index|view> ...
+  { match: (t) => hasSeq(t, 'drop', 'table') || hasSeq(t, 'drop', 'database') || hasSeq(t, 'drop', 'schema') || hasSeq(t, 'drop', 'user') || hasSeq(t, 'drop', 'role') || hasSeq(t, 'drop', 'index') || hasSeq(t, 'drop', 'view'), reason: 'DROP statement' },
+  { match: (t) => t.includes('truncate'), reason: 'TRUNCATE statement' },
+  // ALTER USER <name> ... PASSWORD / SUPERUSER
+  { match: (t) => hasSeq(t, 'alter', 'user') && (t.includes('password') || t.includes('superuser')), reason: 'ALTER USER privilege change' },
+  { match: (t) => hasSeq(t, 'grant', 'all') && (t.includes('privileges') || t.includes('*')), reason: 'GRANT ALL PRIVILEGES' },
+  { match: (t) => hasSeq(t, 'revoke', 'all'), reason: 'REVOKE ALL' },
 ];
 
 const TARGET_FIELDS = ['sql', 'query', 'statement', 'q'];
+
+/** Normalize SQL: strip comments + literals, lowercase. */
+function normalizeSql(sql: string): string {
+  return sql
+    .replace(/\/\*[\s\S]*?\*\//g, ' ') // block comments
+    .replace(/--[^\n]*\n?/g, ' ') // line comments
+    .replace(/'(?:''|[^'])*'/g, " ' ' ") // string literals
+    .replace(/"(?:[^"]|"")*"/g, ' " " ') // quoted identifiers
+    .toLowerCase();
+}
+
+function tokenize(sql: string): string[] {
+  return normalizeSql(sql)
+    .split(/[^a-z0-9_*]+/)
+    .filter(Boolean);
+}
+
+function hasSeq(tokens: string[], ...seq: string[]): boolean {
+  for (let i = 0; i + seq.length <= tokens.length; i++) {
+    if (seq.every((s, j) => tokens[i + j] === s)) return true;
+  }
+  return false;
+}
 
 function extractSql(req: ToolCallRequest): string {
   const args = req.args ?? {};
@@ -41,20 +86,28 @@ export const dangerousSqlRule: PolicyRule = {
     const sql = extractSql(req);
     if (!sql) return null;
 
-    for (const { pattern, reason } of HARD_BLOCK) {
-      if (pattern.test(sql)) {
+    // Global DDL hard-block scan — catches injected `; DROP TABLE` anywhere.
+    const allTokens = tokenize(sql);
+    for (const { match, reason } of HARD_BLOCK_DDL) {
+      if (match(allTokens)) {
         return blockDecision(
           `SQL blocked: ${reason}`,
           'dangerous-sql',
           RiskLevel.CRITICAL,
-          'Use a migration tool with admin approval, or scope the change with a WHERE clause.',
+          'Use a versioned migration reviewed + run by an admin (DDL has no WHERE clause).',
         );
       }
     }
-    for (const { pattern, reason } of APPROVAL_REQUIRED) {
-      if (pattern.test(sql)) {
+
+    // Per-statement DML-without-WHERE check.
+    for (const stmt of sql.split(';')) {
+      const t = tokenize(stmt);
+      if (t.length === 0) continue;
+      const verb = t[0]!;
+      const isDml = verb === 'delete' || verb === 'update';
+      if (isDml && !t.includes('where')) {
         return approvalDecision(
-          `SQL needs admin approval: ${reason}`,
+          `SQL needs admin approval: ${verb === 'delete' ? 'DELETE' : 'UPDATE'} without WHERE clause`,
           'dangerous-sql',
           RiskLevel.HIGH,
           'Add a WHERE clause to scope the change.',

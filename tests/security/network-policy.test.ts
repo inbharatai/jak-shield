@@ -25,6 +25,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyHost, validateUrl, fetchWithNetworkPolicy } from '@jak-shield/core';
+import { registerAllConnectors } from '@jak-shield/connectors-bundle';
+import { getConnectorTool, clearConnectorRegistry } from '@jak-shield/connectors-registry';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -238,8 +240,6 @@ describe('P0-6 the real connectors route through the network policy', () => {
   });
 
   it('browser.fetch blocks a loopback target and never reaches fetch', async () => {
-    const { registerAllConnectors } = await import('@jak-shield/connectors-bundle');
-    const { getConnectorTool, clearConnectorRegistry } = await import('@jak-shield/connectors-registry');
     try {
       clearConnectorRegistry();
       registerAllConnectors();
@@ -255,8 +255,6 @@ describe('P0-6 the real connectors route through the network policy', () => {
   });
 
   it('http.post blocks a metadata endpoint and never reaches fetch', async () => {
-    const { registerAllConnectors } = await import('@jak-shield/connectors-bundle');
-    const { getConnectorTool, clearConnectorRegistry } = await import('@jak-shield/connectors-registry');
     try {
       clearConnectorRegistry();
       registerAllConnectors();
@@ -272,8 +270,6 @@ describe('P0-6 the real connectors route through the network policy', () => {
   });
 
   it('webhook.send blocks a private-network target and never reaches fetch', async () => {
-    const { registerAllConnectors } = await import('@jak-shield/connectors-bundle');
-    const { getConnectorTool, clearConnectorRegistry } = await import('@jak-shield/connectors-registry');
     try {
       clearConnectorRegistry();
       registerAllConnectors();

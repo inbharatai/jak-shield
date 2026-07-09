@@ -94,9 +94,12 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     return listInvitations(req.auth!.tenantId);
   });
 
-  app.delete('/invitations/:id', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)] }, async (req) => {
+  app.delete('/invitations/:id', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)] }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    await revokeInvitation(id);
+    // P1-16: revoke is tenant-scoped — a miss means the invitation is gone or
+    // belongs to another tenant; either way the caller must not learn it existed.
+    const revoked = await revokeInvitation(id, req.auth!.tenantId);
+    if (!revoked) return reply.code(404).send({ error: 'not_found' });
     return { ok: true };
   });
 
