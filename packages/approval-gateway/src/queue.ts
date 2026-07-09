@@ -17,6 +17,12 @@ export interface CreateApprovalInput {
    * Optional only for legacy callers; the decision pipeline always sets it.
    */
   argsHash?: string;
+  /**
+   * The API key that lodged the request (review item 4 — separation of duties).
+   * Persisted so a later decider can be blocked from approving their OWN
+   * request. Undefined for session-authenticated requesters.
+   */
+  requestedByApiKeyId?: string;
 }
 
 export interface DecideApprovalInput {

@@ -1,74 +1,86 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { ApprovalStatus, AuditAction, AuditSeverity, RiskLevel } from '@jak-shield/shared';
+import { ApprovalStatus, AuditAction, AuditSeverity, UserRole } from '@jak-shield/shared';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
 import { getAuditLogger } from '@jak-shield/audit-log';
 import { createApprovalGrantFromHash, type ApprovalGrant } from '@jak-shield/core';
+import { classifyToolRisk, classToRiskLevel } from '@jak-shield/policy-engine';
 import { broadcastApprovalEvent } from './sse.js';
-import { optionalAuth, resolveAuth } from '../middleware/auth.js';
+import { resolveAuth, requireScope, requireRoleAtLeast } from '../middleware/auth.js';
 
 export const approvalsRoutes: FastifyPluginAsync = async (app) => {
   const queue = getApprovalQueue();
   const audit = getAuditLogger();
 
-  app.get('/', { preHandler: optionalAuth }, async (req) => {
-    const q = req.query as { tenantId?: string; status?: string; limit?: string };
-    const tenantId = req.auth?.tenantId ?? q.tenantId ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+  // P0-2 / review item 5: approval reads are authenticated + scope-gated. A
+  // signed-in caller is scoped to their OWN tenant — no query/env/default-tenant
+  // fallback, so an unauthenticated or cross-tenant caller cannot list another
+  // tenant's pending approvals. (Sessions fall through the scope gate to the
+  // role check; API keys need `approvals:read`.)
+  app.get('/', { preHandler: [resolveAuth, requireScope('approvals:read')] }, async (req) => {
+    const q = req.query as { status?: string; limit?: string };
+    const tenantId = req.auth!.tenantId;
     const status = q.status ? (q.status.toUpperCase() as ApprovalStatus) : undefined;
     const limit = q.limit ? Number(q.limit) : 50;
     return queue.list(tenantId, status, limit);
   });
 
-  app.get('/:id', { preHandler: optionalAuth }, async (req, reply) => {
+  app.get('/:id', { preHandler: [resolveAuth, requireScope('approvals:read')] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const rec = await queue.get(id);
     if (!rec) return reply.code(404).send({ error: 'not_found' });
-    // Don't leak another tenant's approval to a signed-in user.
-    if (req.auth && rec.tenantId !== req.auth.tenantId) {
+    // Tenant scope is MANDATORY — never leak another tenant's approval.
+    if (rec.tenantId !== req.auth!.tenantId) {
       return reply.code(404).send({ error: 'not_found' });
     }
     return rec;
   });
 
-  // P0-2: create requires auth. tenantId/userId come from auth, not the body,
-  // so a caller cannot lodge an approval against another tenant.
+  // P0-2 / review item 4: create requires auth. tenantId/userId come from auth,
+  // not the body, so a caller cannot lodge an approval against another tenant.
+  // Review item 4: the caller no longer controls `risk` or `rule` — risk is
+  // derived server-side from the tool's risk class (a caller cannot lower the
+  // scrutiny an approval is lodged under), and `rule` is not caller-supplied.
+  // `requestedByApiKeyId` is recorded so a later decider can be blocked from
+  // approving their OWN request (separation of duties, enforced on decide).
   app.post('/', { preHandler: resolveAuth }, async (req) => {
     const body = req.body as {
       toolName: string;
       argsRedacted: Record<string, unknown>;
       reason: string;
-      rule?: string;
-      risk: RiskLevel;
-      argsHash?: string;
       expiresInSeconds?: number;
+      argsHash?: string;
     };
     const tenantId = req.auth!.tenantId;
+    const risk = classToRiskLevel(classifyToolRisk(body.toolName));
     const created = await queue.create({
       tenantId,
       userId: req.auth!.userId,
       toolName: body.toolName,
       argsRedacted: body.argsRedacted,
       reason: body.reason,
-      rule: body.rule,
-      risk: body.risk,
+      risk,
       ...(body.argsHash !== undefined ? { argsHash: body.argsHash } : {}),
       ...(body.expiresInSeconds !== undefined ? { expiresInSeconds: body.expiresInSeconds } : {}),
+      ...(req.auth!.apiKeyId !== undefined ? { requestedByApiKeyId: req.auth!.apiKeyId } : {}),
     });
     await audit.log({
       tenantId,
       action: AuditAction.APPROVAL_REQUESTED,
       severity: AuditSeverity.WARN,
       resource: body.toolName,
-      details: { approvalId: created.id, source: 'api', decidedBy: req.auth!.userId },
+      details: { approvalId: created.id, source: 'api', decidedBy: req.auth!.userId, riskDerivedServerSide: true },
     });
     broadcastApprovalEvent({ type: 'created', approval: created });
     return created;
   });
 
-  // P0-2: decide requires auth (not optional). decidedBy comes from auth, not
-  // the body. A caller can only decide their own tenant's approvals. On APPROVE,
-  // mint a signed, single-use approval grant the caller presents to /api/evaluate
+  // P0-2 / review item 4: decide requires auth + the `approvals:decide` scope +
+  // at least REVIEWER role, and enforces separation of duties — a principal
+  // cannot approve its OWN request. decidedBy comes from auth, not the body.
+  // A caller can only decide their own tenant's approvals. On APPROVE, mint a
+  // signed, single-use approval grant the caller presents to /api/evaluate
   // (execute:true) to run the approved call (P0-3).
-  app.post('/:id/decide', { preHandler: resolveAuth }, async (req, reply) => {
+  app.post('/:id/decide', { preHandler: [resolveAuth, requireScope('approvals:decide'), requireRoleAtLeast(UserRole.REVIEWER)] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = req.body as { status: 'APPROVED' | 'REJECTED' | 'DEFERRED'; note?: string };
     if (!['APPROVED', 'REJECTED', 'DEFERRED'].includes(body.status)) {
@@ -79,6 +91,27 @@ export const approvalsRoutes: FastifyPluginAsync = async (app) => {
     // Tenant scope is MANDATORY now (no unauthenticated fallback).
     if (existing.tenantId !== req.auth!.tenantId) {
       return reply.code(404).send({ error: 'not_found' });
+    }
+    // Separation of duties (review item 4): in hosted multi-tenant deployments a
+    // principal must not approve its OWN request. Local single-operator desktop
+    // mode (no DATABASE_URL) is exempt — there is only one human, who necessarily
+    // both requests and approves. The requester principal is identified by
+    // userId (session requester) and/or requestedByApiKeyId (API-key requester);
+    // the decider by req.auth.userId / req.auth.apiKeyId. A match on EITHER
+    // defined axis is a self-approval and is forbidden.
+    if (process.env.DATABASE_URL) {
+      const sameUser = Boolean(existing.userId) && Boolean(req.auth!.userId) && existing.userId === req.auth!.userId;
+      const sameKey = Boolean(existing.requestedByApiKeyId) && Boolean(req.auth!.apiKeyId) && existing.requestedByApiKeyId === req.auth!.apiKeyId;
+      if (sameUser || sameKey) {
+        await audit.log({
+          tenantId: existing.tenantId,
+          action: AuditAction.APPROVAL_REJECTED,
+          severity: AuditSeverity.WARN,
+          resource: existing.toolName,
+          details: { approvalId: id, reason: 'self_approval_forbidden', decidedBy: req.auth!.userId ?? req.auth!.apiKeyId },
+        });
+        return reply.code(403).send({ error: 'self_approval_forbidden' });
+      }
     }
     const decidedBy = req.auth!.userId ?? req.auth!.email ?? 'unknown';
     const updated = await queue.decide({
@@ -111,7 +144,10 @@ export const approvalsRoutes: FastifyPluginAsync = async (app) => {
     return { ...updated, ...(approval_grant ? { approval_grant } : {}) };
   });
 
-  app.post('/expire-stale', async () => {
+  // Review item 5: expire-stale is maintenance that mutates tenant approval
+  // state — it must be authenticated and restricted to TENANT_ADMIN (or run by
+  // a scheduler). It is no longer an unauthenticated open route.
+  app.post('/expire-stale', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)] }, async () => {
     const n = await queue.expireStale();
     return { expired: n };
   });

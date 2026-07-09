@@ -98,7 +98,9 @@ export class JsonFileApprovalQueue implements ApprovalQueue {
       status: ApprovalStatus.PENDING,
       requestedAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + ttl).toISOString(),
+      ...(input.userId !== undefined ? { userId: input.userId } : {}),
       ...(input.argsHash !== undefined ? { argsHash: input.argsHash } : {}),
+      ...(input.requestedByApiKeyId !== undefined ? { requestedByApiKeyId: input.requestedByApiKeyId } : {}),
     };
     const shape = await this.read();
     await this.write(this.trim({ records: [...shape.records, record] }));

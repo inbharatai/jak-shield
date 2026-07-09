@@ -32,6 +32,7 @@ export class PrismaApprovalQueue implements ApprovalQueue {
         status: ApprovalStatus.PENDING,
         expiresAt,
         ...(input.argsHash !== undefined ? { argsHash: input.argsHash } : {}),
+        ...(input.requestedByApiKeyId !== undefined ? { requestedByApiKeyId: input.requestedByApiKeyId } : {}),
       },
     });
     return toRecord(created);
@@ -103,6 +104,8 @@ function toRecord(row: {
   expiresAt: Date | null;
   argsHash: string | null;
   consumedAt: Date | null;
+  requestedByApiKeyId: string | null;
+  userId: string | null;
 }): ApprovalRecord {
   return {
     id: row.id,
@@ -116,7 +119,9 @@ function toRecord(row: {
     decidedAt: row.decidedAt?.toISOString(),
     decidedBy: row.decidedBy ?? undefined,
     expiresAt: row.expiresAt?.toISOString(),
+    ...(row.userId !== null ? { userId: row.userId } : {}),
     ...(row.argsHash !== null ? { argsHash: row.argsHash } : {}),
     ...(row.consumedAt !== null ? { consumedAt: row.consumedAt.toISOString() } : {}),
+    ...(row.requestedByApiKeyId !== null ? { requestedByApiKeyId: row.requestedByApiKeyId } : {}),
   };
 }

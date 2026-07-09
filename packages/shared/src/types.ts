@@ -231,8 +231,17 @@ export interface ApprovalRecord {
   decidedAt?: string;
   decidedBy?: string;
   expiresAt?: string;
+  /** The requesting principal's user id (review item 4 — separation of duties). */
+  userId?: string;
   /** hashArgs(originalArgs) — set so a signed approval grant can bind to the exact approved call. PII-free. */
   argsHash?: string;
   /** ISO timestamp set when an approval grant is consumed to execute the call. Single-use enforcement. */
   consumedAt?: string;
+  /**
+   * The API key that lodged this request (review item 4 — separation of duties).
+   * Set when the requester authenticated with an API key (sessions carry no
+   * `apiKeyId`); used together with `userId` to identify the requesting
+   * principal so a decider can be blocked from approving their OWN request.
+   */
+  requestedByApiKeyId?: string;
 }

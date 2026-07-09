@@ -22,7 +22,9 @@ export class InMemoryApprovalQueue implements ApprovalQueue {
       status: ApprovalStatus.PENDING,
       requestedAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + ttl).toISOString(),
+      ...(input.userId !== undefined ? { userId: input.userId } : {}),
       ...(input.argsHash !== undefined ? { argsHash: input.argsHash } : {}),
+      ...(input.requestedByApiKeyId !== undefined ? { requestedByApiKeyId: input.requestedByApiKeyId } : {}),
     };
     this.store.set(id, record);
     return record;
