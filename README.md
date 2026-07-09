@@ -157,7 +157,7 @@ Representative response (IDs and signatures vary by run; shortened here):
 | Attack-chain detection | 19 named cross-call patterns (credential-harvest, recon-then-destroy, select-then-delete, shell-fetch-eval, …) |
 | Anomaly detection | Per-tenant, per-agent behaviour baselines |
 | Human approvals | Durable approval queue when a backing store is configured |
-| Block override | Offered only for explicitly overridable blocks; opens a heightened-scrutiny window. **Override tokens are issued but not yet consumed by the execution path** (see Limitations) |
+| Block override | Offered only for explicitly overridable blocks; opens a heightened-scrutiny window. Override tokens are single-use, scoped to `(tenant, rule, args)`, verified + burned on the execute path (P0-4). **Burn is in-memory (single-process)** — see Limitations |
 | Pause | Time-bounded (≤60 min, default 15 min), auto-expires, audit-logged; non-bypassable rules keep firing |
 | Floodgate | Closes every non-read-only path until admin reopen; signed floodgate audit events |
 | Signed decisions | HMAC-SHA256 with current/previous key rotation |
@@ -185,7 +185,7 @@ Floodgate and security-level changes are **post-processing** applied after the c
 **Who can change what (verified):**
 
 - REST control plane **does** enforce roles: `POST /api/floodgate/close` requires authentication; `/api/floodgate/level` requires `OPERATOR`; `POST /api/floodgate/reopen` requires `TENANT_ADMIN`.
-- MCP control tools **do not** currently enforce the role stated in their descriptions. `shield.reopen_floodgate`, `shield.set_security_level`, `shield.pause`, `shield.resume`, `shield.stand_down`, `shield.set_policy_mode`, `shield.set_sector`, `shield.create_watchlist`, and `shield.review_case` perform their action without checking `ctx.role`, and `makeContext` defaults the role to `TENANT_ADMIN` when a caller omits it. This is a known limitation — see [Security boundaries](#security-boundaries-and-limitations).
+- MCP control tools **do** enforce their stated roles (P0-5, fixed). `server.ts` invokes `enforceToolRole(def, role)` on the real dispatch path (stdio + HTTP) before any `shield.*` handler runs: `set_security_level`, `override_block`, `pause`, `resume`, `stand_down`, `set_policy_mode`, `set_sector`, `create_watchlist`, `review_case`, `close_floodgate`, `audit_event` require `OPERATOR`; `issue_capability_token` and `reopen_floodgate` require `TENANT_ADMIN`. On MCP HTTP the role is derived from the authenticated API key (`roleFromScopes`); on stdio local mode it is the env-default role. A client cannot self-assert an escalating role (see [Security boundaries](#security-boundaries-and-limitations)).
 
 ---
 
@@ -358,21 +358,21 @@ See [SECURITY.md](SECURITY.md) for responsible disclosure.
 
 ## Verified engineering snapshot
 
-Verified on **2026-07-08** at commit **`efb4900`** (Node v24.13.0, pnpm 9.15.4, Windows 11). Re-run with `pnpm typecheck && pnpm lint && pnpm build && pnpm test:unit && pnpm bench`.
+Verified on **2026-07-09** at commit **`d938c18`** (Node v24.13.0, pnpm 9.15.4, Windows 11). Re-run with `pnpm typecheck && pnpm lint && pnpm build && pnpm test:unit && pnpm bench`.
 
 | Gate | Result |
 |---|---:|
 | Typecheck | `63/63` tasks |
 | Lint | zero warnings (`eslint . --max-warnings=0`) |
 | Build | `35/35` tasks |
-| Unit tests (root `vitest run`) | **594 passing**, 72 test files, 0 failing |
-| Security suite (`@jak-shield/tests`) | 45 passing (a subset of the 594 above — not added) |
+| Unit tests (root `vitest run`) | **772 passing**, 89 test files, 0 failing |
+| Security suite (`tests/` vitest) | **221 passing**, 27 test files (a subset of the 772 above — not added) |
 | Adversarial benchmark | `56/56` scenarios, 0 failures |
-| Install harness (`apps/desktop/tests/install-e2e.mjs`) | `21 PASS / 3 BLOCKED / 0 FAIL` |
+| Install harness (`apps/desktop/tests/install-e2e.mjs`) | `21 PASS / 3 BLOCKED / 0 FAIL` (prior run 2026-07-07, not re-run at this commit) |
 | Dependency audit (`pnpm audit` + `--prod`) | `0` known advisories |
 | Decision latency SLO | p95 **below 50 ms** in the repository benchmark |
 
-**What the "594 tests" number means:** the single root `pnpm test:unit` (`vitest run`) pass across the whole repository. The `@jak-shield/tests` security suite (45) and the per-package workspace runs are subsets of this run and are **not** added into it.
+**What the "772 tests" number means:** the single root `pnpm test:unit` (`vitest run`) pass across the whole repository. The `tests/` security suite (221) and the per-package workspace runs are subsets of this run and are **not** added into it. The security suite grew from 45 → 221 across the security-enforcement work (P0-1 … P1-22 hostile re-verification); the full finding-to-code matrix is in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md).
 
 **Latency — three distinct measurements, not merged:**
 
@@ -415,39 +415,46 @@ The 24-step install harness covers the engine + filesystem journey (21 PASS). Th
 
 ## Security boundaries and limitations
 
-JAK Shield has a substantial, technically interesting security engine. It is **not yet safe for public hosted deployment or unrestricted agent use.** The detection engine is strong; the gaps are in the **execution-authorization path**. The following were verified against the current code (file:line evidence in `docs/README_AUDIT.md`):
+JAK Shield has a substantial, technically interesting security engine. It is **not yet safe for public hosted deployment or unrestricted agent use.** The execution-authorization path has been substantially closed on the real code path this release (P0-1 … P1-22), but several **durability, concurrency, and hosted-only** gaps remain, plus a set of correctness/hardening items that were out of scope. The full finding-to-code matrix with real-path test evidence is in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md); the original audit with file:line evidence is in `docs/README_AUDIT.md`.
 
-**Release-blocking (do not host multi-tenant or expose to untrusted networks yet):**
+**Resolved on the real execution path this release (with real-path tests):**
 
-1. **REST execution route is unauthenticated.** `POST /api/evaluate` accepts `execute: true` and can run a registered connector, with no `resolveAuth` and with `tenantId`/`userId`/`role` taken from the request body. Mitigated by loopback-by-default binding, but anyone who reaches the API can self-assert `TENANT_ADMIN`.
-2. **Approval API is unsafe.** `POST /api/approvals` and `/expire-stale` have no auth; `/:id/decide` uses optional auth; `decidedBy` is taken from the body. An unauthenticated caller who knows an approval id can attempt to decide it.
-3. **An approved request cannot complete execution safely.** `shield.proxy_tool_call` and `evaluateAndMaybeExecute` accept no approval token/id bound to the original request. The "approve and retry with `approval_id`" flow is not implemented end-to-end.
-4. **Override tokens are issued but not consumed.** `acceptOverride()` mints a single-use token, but it is never verified by the execution path and the proxy schema does not accept it.
-5. **MCP control tools do not enforce their stated roles.** `reopen_floodgate`, `set_security_level`, `pause`, `resume`, `stand_down`, `set_policy_mode`, `set_sector`, `create_watchlist`, `review_case` perform their action without checking `ctx.role`; `makeContext` defaults to `TENANT_ADMIN`. (REST control routes **do** enforce roles — see [Floodgate](#floodgate-and-security-levels).)
-6. **SSRF.** `browser.fetch`, `http.fetch`, `http.post`, `webhook.send` accept arbitrary URLs with no private-network/metadata/redirect guard.
-7. **Floodgate/security-level state is process-global.** `getSecurityLevel()`/`getFloodgateStatus()` take no tenant id; one tenant's lockdown affects all. A per-tenant durable API exists but the synchronous hot path does not use it.
-8. **Tenant credentials are injected via global `process.env`.** `withTenantCredentials()` writes tenant secrets into `process.env` for the hosted execution path — unsafe under concurrency (cross-tenant credential leak). Local/CLI use is unaffected.
+1. **REST execution + approval routes are authenticated.** `POST /api/evaluate` and the approval routes carry `preHandler: resolveAuth`; `tenantId`/`userId`/`role` come from the verified session, not the body; wrong-tenant decide → 404 (no existence leak). *(P0-1, resolved.)*
+2. **Approval grants are signed, short-lived, single-use, scoped.** `tryHonorApprovalGrant` consumes a grant bound to `(tenant, tool, argsHash, approvalId)` on the real execute path; modified args → BLOCK `args_mismatch`; cross-tenant grant → BLOCK. *(P0-3, partial — `decisionId` is signed but not yet verified at execute; the REST→execute chain is proven in two files, not one e2e test.)*
+3. **Override tokens are consumed.** `verifyCapability` burns the single-use override token on the execute path; replay → second BLOCK. *(P0-4, partial — burn is in-memory; scrutiny side-effects proven at unit level, not through the real execute path.)*
+4. **MCP control tools enforce their roles.** `enforceToolRole` gates every `shield.*` handler on the real dispatch path; on HTTP the role is derived from the API key (`roleFromScopes`); a client cannot self-assert an escalating role. *(P0-5, partial — no live MCP HTTP round-trip test yet; handler/gate-level proof only.)*
+5. **SSRF network policy on real connectors.** `browser.fetch`, `http.fetch/post`, `webhook.send` route through `fetchWithNetworkPolicy` (scheme/host/redirect guards, private-network + metadata-host block). *(P0-6 / P1-21, resolved.)*
+6. **`check_approval` + taint are tenant-isolated.** `check_approval` returns `not_found` when `rec.tenantId !== ctx.tenantId`; the taint store is keyed by `${tenantId}:${sessionId}`. *(P0-7, partial — no live HTTP A/B test; durable *settings* tenant isolation still needs `DATABASE_URL`, see item 20.)*
+7. **Connector credential runtime is scoped.** `withCredentialScope` / `getConnectorCredential` prevent cross-scope credential access on the real connector path; tenant secrets are no longer blanket-written to global `process.env` for the hosted path. *(P0-8, resolved.)*
+8. **Filesystem sandbox uses real `realpath`.** Path-traversal / symlink-escape / absolute-path egress is blocked on the real connector execution path. *(P1-11, resolved.)*
+9. **Capability tokens are the mandatory boundary for high-risk execution.** `decideCapTokenEnforcement` is **default-ON in production** (opt-in elsewhere, `=0` opt-out, per-call override); `assertCapabilityPolicyReady` fails the boot **closed** in production when the cap-token secret is the dev default; REST `/api/evaluate` and `shield.proxy_tool_call` forward `capability_token`; a 50-simultaneous-presentation test proves exactly one execution. *(P1-18, partial — burn is in-memory; no live HTTP round-trip.)*
+10. **Risk-case signatures cover `findings[]`.** `findingsHash` + `findingsCount` + `canonicalVersion` are bound into the signed canonical; drop-all-to-`[]` invalidates; NaN/Infinity refused at sign time; a frozen golden vector pins the canonicalization. *(P1-19, resolved.)*
+11. **HKDF domain-separated signing keys.** Decision/JWT/cookie/audit/cap-token subkeys are derived via HKDF with versioned labels `jak-shield/v1/${label}`; a cross-implementation KAT pins the desktop inline copy byte-identical to the pure core derivation. *(P1-22, resolved.)*
+12. **`http`/`webhook` response bodies are capped.** Both now pass `maxBytes` + `timeoutMs` to `fetchWithNetworkPolicy` (memory-exhaustion vector closed; `browser.fetch` already capped at 200 KB). *(README item 21, resolved.)*
 
-**Important correctness and hardening issues:**
+**Still open / release-blocking (do not host multi-tenant or expose to untrusted networks yet):**
 
-9. Scanner silently swallows detector-pack failures (a failed scan can look clean).
-10. Generic audit log fails open and is not signed (only the floodgate ring buffer is tamper-evident).
-11. Filesystem sandbox can be escaped via symlinks/junctions (`safePath` uses lexical checks only).
-12. Desktop health poll keeps a down service marked `running`; restart no-ops on an already-exited crashed process.
-13. Fixed desktop ports (4100/3000) with no startup collision detection.
-14. Dangerous-SQL `UPDATE` regex false-positives `UPDATE … WHERE …` (greedy `.+` + end-anchored lookahead); the DROP safe-alternative says "add a WHERE clause", which is meaningless for `DROP TABLE`.
-15. Rate limiter keys off the spoofable `x-forwarded-for` header, and the global limit hook runs before route auth.
-16. API-key and invitation revocation delete by global id without tenant scoping (team-member removal is correctly tenant-scoped).
-17. A `TENANT_ADMIN` can self-upgrade the tenant plan via `/api/billing/change-plan` (no `NODE_ENV`/platform-admin/Stripe gate).
-18. Capability tokens are an opt-in utility, not a mandatory execution boundary.
-19. Risk-case signatures cover the verdict + projected evidence, not raw `findings[]`.
-20. MCP policy settings (watchlists, policy mode) are process-global caches.
-21. `http`/`webhook` buffer full responses with no size cap (`browser.fetch` caps at 200 KB).
-22. The desktop app uses one generated secret for decision HMAC + JWT + cookie signing (no HKDF separation).
+13. **Floodgate/security-level state is process-global on the hot path.** `getSecurityLevel()`/`getFloodgateStatus()` take no tenant id; one tenant's lockdown affects all. A per-tenant durable API exists but the synchronous hot path does not use it.
+14. **Scanner silently swallows detector-pack failures** (a failed scan can look clean).
+15. **Generic audit log fails open and is not signed.** Only the floodgate ring buffer is tamper-evident. `AuditLogger` fail-closed is OPT-IN (default fail-open) — an audit-write failure does not block a destructive execution by default (the §11 fail-closed destructive-execute path is not implemented).
+16. **Desktop health poll** keeps a down service marked `running`; restart no-ops on an already-exited crashed process.
+17. **Fixed desktop ports** (4100/3000) with no startup collision detection.
+18. **Dangerous-SQL `UPDATE` regex** false-positives `UPDATE … WHERE …` (greedy `.+` + end-anchored lookahead); the DROP safe-alternative says "add a WHERE clause", which is meaningless for `DROP TABLE`.
+19. **Rate limiter** keys off the spoofable `x-forwarded-for` header, and the global limit hook runs before route auth.
+20. **API-key and invitation revocation** delete by global id without tenant scoping (team-member removal is correctly tenant-scoped).
+21. **A `TENANT_ADMIN` can self-upgrade the tenant plan** via `/api/billing/change-plan` (no `NODE_ENV`/platform-admin/Stripe gate).
+22. **MCP policy settings (watchlists, policy mode) are tenant-keyed for non-base tenants**, but the durable layer (InMemory/JsonFile) ignores `tenantId` — per-tenant durable isolation requires `DATABASE_URL` (Prisma partitions correctly). *(P1-20, partial.)*
 
-**Also not claimed:** no SOC 2 certification; no completed independent penetration test; no clean-VM desktop acceptance test; compliance tags are hints; deterministic rules are not a replacement for an independent security review; a clean media scan is not proof of authenticity.
+**Partial / hosted-hardening gaps (prerequisites for any hosted deploy):**
 
-A phased remediation plan for items 1–22 lives in `docs/README_AUDIT.md`.
+- **Single-use burn is in-memory only** (P0-4 override + P1-18 cap tokens) — `BURNED = new Map()` is single-process; a restart un-burns, and a multi-instance deployment does not share the burned set (a replay against a different instance re-executes). Acceptable for single-process local; a defect for hosted/multi-replica.
+- **Durable approval consume TOCTOU** (P0-2) — `JsonFileApprovalQueue.consume` / `PrismaApprovalQueue.consume` do a read-modify-write with no file lock / DB transaction / optimistic-concurrency column; two concurrent replays of the same grant can double-execute. Restart durability of the approval queue is not proven e2e.
+- **No live MCP HTTP round-trip** for P0-5 / P0-7 / P1-18 — enforcement is proven at the real handler/gate level (the exact functions the HTTP transport invokes; transport wiring is one line each), but no test boots the HTTP server and drives an authenticated key / two tenants / a cap token end-to-end.
+- **§11 fail-closed destructive execute path** — a failure in audit / approval / credential / DB / connector-init / signature does not block a destructive execution by default.
+
+**Also not claimed:** no SOC 2 certification; no completed independent penetration test; no clean-VM desktop acceptance test; compliance tags are hints; deterministic rules are not a replacement for an independent security review; a clean media scan is not proof of authenticity. **Not all findings are resolved** — the partials above lack direct end-to-end MCP HTTP evidence or durable/cross-process guarantees.
+
+The original 22-item audit with file:line evidence lives in `docs/README_AUDIT.md`; the post-fix finding-to-code matrix with real-path test evidence lives in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md).
 
 ---
 
@@ -476,7 +483,7 @@ packages/
   adapters/       gemini, vercel-ai, langchain reference adapters
   shared, pr-review
 bench/            56-scenario adversarial benchmark + latency
-tests/            security suite (45 tests)
+tests/            security suite (221 tests — P0-1 … P1-22 real-path enforcement)
 packaging/        claude-desktop .mcpb bundles
 .github/workflows/ ci.yml, package.yml, jak-shield-pr-review.yml
 ```
@@ -507,14 +514,15 @@ The CI gate runs root `pnpm lint` (`eslint . --max-warnings=0`); use the same lo
 
 ## Roadmap
 
-- Close the execution-authorization gaps above (signed approval/override grants, MCP control-plane RBAC, SSRF network policy, tenant-keyed state, credential runtime).
-- Fail-closed audit + signed/hash-chained general audit log.
-- Filesystem realpath sandbox + streaming response limits.
+- ~~Close the execution-authorization gaps~~ — signed approval/override grants, MCP control-plane RBAC, SSRF network policy, tenant-keyed `check_approval`/taint, scoped credential runtime, default-on capability tokens, `findings[]` signature coverage, versioned HKDF keys: **done on the real path this release** (P0-1 … P1-22; see [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md)).
+- **Durable / cross-process single-use burn** (override + cap tokens) and a **live MCP HTTP round-trip** test matrix for P0-5 / P0-7 / P1-18.
+- **§11 fail-closed destructive execute path** + a signed/hash-chained general audit log (audit currently fails open by default).
+- **Per-tenant floodgate/security-level hot path** + durable tenant isolation that does not require `DATABASE_URL`.
 - Desktop health state machine + port-collision handling.
 - SQL tokenizer (replace brittle regexes).
 - Signed installer → clean-VM acceptance → move status past "Ready for controlled early testing."
 
-Status will move to **Plug-and-play verified** only after the full clean-Windows install → onboarding → restart → autostart → uninstall-and-restore journey passes on a clean VM. **Production-ready** requires, beyond that, an independent penetration test and a formal threat-model review.
+Status will move to **Plug-and-play verified** only after the full clean-Windows install → onboarding → restart → autostart → uninstall-and-restore journey passes on a clean VM. **Production-ready** requires, beyond that, durable/cross-process burn, a live-HTTP e2e matrix, an independent penetration test, and a formal threat-model review.
 
 ---
 
