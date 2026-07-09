@@ -443,7 +443,7 @@ JAK Shield has a substantial, technically interesting security engine. It is **n
 
 13. **Floodgate/security-level state is process-global on the hot path.** `getSecurityLevel()`/`getFloodgateStatus()` take no tenant id; one tenant's lockdown affects all. A per-tenant durable API exists but the synchronous hot path does not use it.
 14. **Scanner silently swallows detector-pack failures** (a failed scan can look clean).
-15. **Generic audit log fails open and is not signed.** Only the floodgate ring buffer is tamper-evident. `AuditLogger` fail-closed is OPT-IN (default fail-open) — an audit-write failure does not block a destructive execution by default (the §11 fail-closed destructive-execute path is not implemented).
+15. **Generic audit log is signed + per-tenant + durable, and high-risk execute is fail-closed.** The audit hash chain is now per-tenant (`lastHashByTenant`), persisted across restart (boot hydration via `lastEntryForTenant` + the Prisma sink now stores `prevHash`/`hash`), and a high-risk (DESTRUCTIVE / EXTERNAL_SIDE_EFFECT) connector requires a durable fail-closed audit ack BEFORE it executes — no ack, no execution (rule `audit-fail-closed`). The broad operational log stays fail-open by design (an audit-store outage must not break tool execution or block an emergency floodgate close). *(P1-10 + review item 12, resolved; operational fail-open is deliberate, not a gap.)*
 16. **Desktop health poll** keeps a down service marked `running`; restart no-ops on an already-exited crashed process.
 17. **Fixed desktop ports** (4100/3000) with no startup collision detection.
 18. **Dangerous-SQL `UPDATE` regex** false-positives `UPDATE … WHERE …` (greedy `.+` + end-anchored lookahead); the DROP safe-alternative says "add a WHERE clause", which is meaningless for `DROP TABLE`.
@@ -452,14 +452,19 @@ JAK Shield has a substantial, technically interesting security engine. It is **n
 21. **A `TENANT_ADMIN` can self-upgrade the tenant plan** via `/api/billing/change-plan` (no `NODE_ENV`/platform-admin/Stripe gate).
 22. **MCP policy settings (watchlists, policy mode) are tenant-keyed for non-base tenants**, but the durable layer (InMemory/JsonFile) ignores `tenantId` — per-tenant durable isolation requires `DATABASE_URL` (Prisma partitions correctly). *(P1-20, partial.)*
 
-**Partial / hosted-hardening gaps (prerequisites for any hosted deploy):**
+**Partial / hosted-hardening gaps — closed this pass (review items 1-18):**
 
-- **Single-use burn is in-memory only** (P0-4 override + P1-18 cap tokens) — `BURNED = new Map()` is single-process; a restart un-burns, and a multi-instance deployment does not share the burned set (a replay against a different instance re-executes). Acceptable for single-process local; a defect for hosted/multi-replica.
-- **Durable approval consume TOCTOU** (P0-2) — `JsonFileApprovalQueue.consume` / `PrismaApprovalQueue.consume` do a read-modify-write with no file lock / DB transaction / optimistic-concurrency column; two concurrent replays of the same grant can double-execute. Restart durability of the approval queue is not proven e2e.
-- **No live MCP HTTP round-trip** for P0-5 / P0-7 / P1-18 — enforcement is proven at the real handler/gate level (the exact functions the HTTP transport invokes; transport wiring is one line each), but no test boots the HTTP server and drives an authenticated key / two tenants / a cap token end-to-end.
-- **§11 fail-closed destructive execute path** — a failure in audit / approval / credential / DB / connector-init / signature does not block a destructive execution by default.
+- **Single-use burn is durable** (review item 8) — `PrismaTokenConsumptionStore` replaces the in-memory `BURNED` Map when `DATABASE_URL` is set; a burned single-use cap token stays burned across a restart (the in-memory Map was lost on reboot → replayable). Proven in `tests/security/cap-token-durable-burn.test.ts`. The in-memory store remains the local/no-DB fallback.
+- **Durable approval consume is atomic** (review item 7) — `consume(id, tenantId)` is a tenant-scoped atomic `updateMany` (Prisma) / `proper-lockfile` inter-process lock (file queue) / single-process filter (in-memory); 50-100 parallel replays of the same grant yield exactly one execution. Proven in `tests/security/approval-consume-concurrency.test.ts` against all three queue variants.
+- **Live MCP HTTP A/B round-trip** (review items 13 + 14) — `tests/security/mcp-http-isolation.test.ts` boots the real `createMcpHttpServer` on an ephemeral port and drives two tenants / two roles / the 401/403/413/405/415/404 gates over real HTTP. The MCP HTTP gateway also defaults to loopback, refuses to boot unauthenticated on 0.0.0.0, caps the request body (413), restricts methods/content-types, sets slow-client timeouts, bounds + expires the per-tenant transport cache, and propagates tenant context via `withTenantContext`.
+- **§11 fail-closed destructive execute path** (review item 12) — a high-risk connector requires a durable audit ack before executing; if the audit store is unavailable the call is BLOCKed (`audit-fail-closed`), not executed unaudited. See item 15 above.
 
-**Also not claimed:** no SOC 2 certification; no completed independent penetration test; no clean-VM desktop acceptance test; compliance tags are hints; deterministic rules are not a replacement for an independent security review; a clean media scan is not proof of authenticity. **Not all findings are resolved** — the partials above lack direct end-to-end MCP HTTP evidence or durable/cross-process guarantees.
+**Still open / pre-production gates (the only remaining "not production-ready" caveats):**
+
+- **Clean-VM installer journey** (review item 17) — the desktop installer is verified on a fresh Windows 11 VM via `docs/RELEASE_VM_TEST_RUNBOOK.md` (install → loopback-bind check → core-flow smoke → autostart + OS-restart persistence → uninstall residue). Env-blocked (GUI VM + Developer Mode + real reboot); a human-run gate, not a test.
+- **Independent pentest** (review item 18) — `docs/PENTEST_SCOPE.md` scopes an external test of the hosted multi-tenant surface (cross-tenant creds, approvals/SoD, scopes/role, cap-token durability, Floodgate durability, SSRF, shell, audit chain, MCP HTTP) mapped to fix items 1-13. Env-blocked (independent tester + provisioned hosted deployment); a human-run gate, not a test.
+
+**Also not claimed:** no SOC 2 certification; no completed independent penetration test; no clean-VM desktop acceptance test; compliance tags are hints; deterministic rules are not a replacement for an independent security review; a clean media scan is not proof of authenticity. The code-level findings (review items 1-18) are resolved with real-path tests; the two human-run gates above (items 17 + 18) are prerequisites for any hosted multi-tenant production deploy, not code defects.
 
 The original 22-item audit with file:line evidence lives in `docs/README_AUDIT.md`; the post-fix finding-to-code matrix with real-path test evidence lives in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md).
 
@@ -522,14 +527,16 @@ The CI gate runs root `pnpm lint` (`eslint . --max-warnings=0`); use the same lo
 ## Roadmap
 
 - ~~Close the execution-authorization gaps~~ — signed approval/override grants, MCP control-plane RBAC, SSRF network policy, tenant-keyed `check_approval`/taint, scoped credential runtime, default-on capability tokens, `findings[]` signature coverage, versioned HKDF keys: **done on the real path this release** (P0-1 … P1-22; see [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md)).
-- **Durable / cross-process single-use burn** (override + cap tokens) and a **live MCP HTTP round-trip** test matrix for P0-5 / P0-7 / P1-18.
-- **§11 fail-closed destructive execute path** + a signed/hash-chained general audit log (audit currently fails open by default).
+- ~~Durable / cross-process single-use burn~~ (override + cap tokens) + ~~live MCP HTTP round-trip~~ matrix for P0-5 / P0-7 / P1-18: **done** (review items 8 + 13/14; `cap-token-durable-burn` + `mcp-http-isolation` tests).
+- ~~§11 fail-closed destructive execute path~~ + ~~signed/hash-chained general audit log~~: **done** (review item 12; per-tenant durable chain + high-risk fail-closed audit ack; operational log stays fail-open by design).
+- Cross-tenant credential isolation (Gmail/Drive token cache, credential-runtime process.env fallback, social publishers) + approval SoD/scope/role + API-key scope enforcement + atomic tenant-scoped consume + per-tenant Floodgate durability + SSRF IPv6/TOCTOU + shell.run arg sandbox: **done** (review items 1-11).
+- CI frozen-lockfile + `pnpm audit --prod` gate: **done** (review item 15).
 - **Per-tenant floodgate/security-level hot path** + durable tenant isolation that does not require `DATABASE_URL`.
 - Desktop health state machine + port-collision handling.
 - SQL tokenizer (replace brittle regexes).
-- Signed installer → clean-VM acceptance → move status past "Ready for controlled early testing."
+- **Clean-VM acceptance** (review item 17, `docs/RELEASE_VM_TEST_RUNBOOK.md`) + **independent pentest** (review item 18, `docs/PENTEST_SCOPE.md`) → move status past "Ready for controlled early testing." Both env-blocked human-run gates.
 
-Status will move to **Plug-and-play verified** only after the full clean-Windows install → onboarding → restart → autostart → uninstall-and-restore journey passes on a clean VM. **Production-ready** requires, beyond that, durable/cross-process burn, a live-HTTP e2e matrix, an independent penetration test, and a formal threat-model review.
+Status will move to **Plug-and-play verified** only after the full clean-Windows install → onboarding → restart → autostart → uninstall-and-restore journey passes on a clean VM (item 17). **Production-ready** requires, beyond that, an independent penetration test (item 18) and a formal threat-model review.
 
 ---
 

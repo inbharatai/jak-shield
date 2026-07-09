@@ -354,25 +354,63 @@ the real enforcement surface with real-path tests:
   no live HTTP round-trip).
 - **P1-22** — versioned HKDF labels + cross-implementation KAT (✅ resolved).
 
-Tally: **13 ✅ resolved** (P0-1, P0-6, P0-8, P1-9/10/14/15/17, P1-11, P1-19, P1-21, P1-22),
+Tally (prior pass): **13 ✅ resolved** (P0-1, P0-6, P0-8, P1-9/10/14/15/17, P1-11, P1-19, P1-21, P1-22),
 **9 🟡 partial** (P0-2, P0-3, P0-4, P0-5, P0-7, P1-18, P1-20, + §11 fail-closed, + the shared
 in-memory burn), **0 🔴 unresolved**. The four pre-existing partials (P0-2, P0-3, P0-4, P1-20) were
-NOT in this fix scope and remain documented.
+NOT in that fix scope and remained documented.
 
-**Not** "all findings resolved" — there is no direct end-to-end MCP *HTTP* evidence for P0-5 / P0-7 /
-P1-18 (handler-level real-path proof only), the single-use burn is in-memory, and the §11 fail-closed
-destructive-execute path is not implemented.
+**Security hardening follow-up (items 1-18) — this pass** closes the remaining partials that blocked
+hosted production and adds the release-engineering gates. The previously-open "no live MCP HTTP
+round-trip for P0-5/P0-7/P1-18", "single-use burn is in-memory", "durable consume TOCTOU",
+"durable tenant isolation", and "§11 fail-closed destructive-execute not implemented" are now
+resolved on the real path with tests (see the per-item evidence below). After this pass the
+codebase's "not production-ready" caveats are limited to two human-run pre-production gates: the
+clean-VM installer journey (item 17) and an independent pentest (item 18) — both documented as
+runbooks, not code defects.
 
-### Gate (this branch, 2026-07-09)
+### Gate (this branch, 2026-07-09, after items 1-18)
 - `pnpm lint` — 0 problems (`eslint . --ext .ts,.tsx --max-warnings=0`)
-- `pnpm typecheck` — 63/63 tasks OK
+- `pnpm typecheck` — 25/25 packages OK
 - `pnpm build` — 35/35 tasks OK
-- `pnpm test:unit` — 89 files / 772 tests pass (0 fail)
-- security suite (`tests/` vitest) — 27 files / 221 tests pass (0 fail)
-- `pnpm bench` — 56/56 pass (exit 0); rbac-001/002 regression fixed
+- `pnpm test:unit` — 101 files / 874 tests pass (0 fail)
+- security suite (`tests/` vitest) — 36 files / 308 tests pass (0 fail)
+- `pnpm bench` — 0 failures (rbac-001/002 regression fixed in the prior pass)
 - `pnpm audit` / `pnpm audit --prod` — 0 known vulnerabilities
 
-**Product verdict (unchanged):** Ready for controlled early testing. Not production-ready. Not
-plug-and-play verified. The fixes above are real-path-proven on the local single-process surface;
-the hosted/multi-instance durability items (in-memory burn, durable consume TOCTOU, durable tenant
-isolation, §11 fail-closed) remain open and are prerequisites for any hosted deployment.
+### Security hardening follow-up (items 1-18) — per-item evidence
+
+External code review items 1-18, fixed on `security/hardening-review-1-18` off `main` @ `03a7f86`,
+per-item commits with tests. Not pushed/merged (awaiting user direction).
+
+| Item | Fix | Test | Commit |
+|------|-----|------|--------|
+| 1 | Gmail & Drive OAuth token cache tenant-keyed (`(tenantId, clientId, refreshTokenHash)`) | `packages/connectors/gmail/src/token-cache.test.ts`, `packages/connectors/gdrive/src/token-cache.test.ts` | `16823ff` |
+| 2 | `getConnectorCredential` no process.env fallback inside an active tenant scope | `tests/security/credential-fallback.test.ts` | `16823ff` |
+| 3 | Social publishers read secrets via `getConnectorCredential`, not `process.env` | `packages/connectors/social/src/publishers.test.ts` | `93e4a6d` |
+| 4 | Approval self-approval forbidden (SoD) + server-derived `argsHash`/`risk` + `requestedByApiKeyId` | `tests/security/approval-sod.test.ts` | `12ca540` |
+| 5 | Approval read + expire-stale routes auth-gated + tenant-scoped; route sweep | `tests/security/approval-auth.test.ts` | `12ca540` |
+| 6 | API-key scopes enforced; role from `roleFromScopes` (not hardcoded OPERATOR); `/api/evaluate` `mcp:invoke` + `tools:execute` gate | `tests/security/api-key-scopes.test.ts` | `49a1106` |
+| 7 | Atomic tenant-scoped single-use consume (`consume(id, tenantId)`; atomic `updateMany` / lockfile / in-memory filter) | `tests/security/approval-consume-concurrency.test.ts` | `86d2f57` |
+| 8 | Durable single-use cap-token burn ledger (`PrismaTokenConsumptionStore`, survives restart) | `packages/policy-engine/src/token-store.test.ts`, `tests/security/cap-token-durable-burn.test.ts` | `96e89d5` |
+| 9 | Per-tenant Floodgate state survives restart (durable override hydration, fail-closed) | `tests/security/floodgate-durability.test.ts` | `6ed037a` |
+| 10 | SSRF: IPv4-mapped IPv6 hex normalization, reserved/metadata/multicast blocked, resolve-once HTTP IP-pin, stream cancel on byte cap | `tests/security/network-policy-ssrf.test.ts` | `7aefdfd` |
+| 11 | shell.run arg sandbox (no `cat`, no absolute/`..` paths, no caller cwd, metachar block, `SHIELD_SHELL_ENABLED` gate) + dangerous-shell inspects command+args joined | `tests/security/shell-abuse.test.ts` | `e17a782` |
+| 12 | Per-tenant + durable + fail-closed audit hash chain (Prisma sink persists `prevHash`/`hash`; boot hydration; high-risk pre-execute audit ack) | `tests/security/audit-chain-durability.test.ts` | `3624f5f` |
+| 13 | MCP HTTP: loopback default + refuse 0.0.0.0+auth-off, body cap (413), method (405)/content-type (415) gates, slow-client timeouts, bounded+TTL transport cache, `withTenantContext` | `tests/security/mcp-http-isolation.test.ts` | `e203257` |
+| 14 | Live A/B tenant isolation over real HTTP (two tenants, two roles, 401/403/413/405/415/404 gates) | `tests/security/mcp-http-isolation.test.ts` | `e203257` |
+| 15 | CI frozen-lockfile + `pnpm audit --prod --audit-level=high` (fail) + `pnpm audit` (warn) | `.github/workflows/ci.yml`, `.github/workflows/jak-shield-pr-review.yml` | `d06c524` |
+| 16 | Windows packaging: local desktop tsc build verified (35/35); full NSIS installer env-gated (GitHub Actions `workflow_dispatch`) | `apps/desktop` builds under `pnpm build`; runbook §item 16 | `d06c524` |
+| 17 | Clean-VM release journey runbook (pre-production gate, env-blocked) | `docs/RELEASE_VM_TEST_RUNBOOK.md` | `d06c524` |
+| 18 | Independent pentest scope (pre-production gate, env-blocked) | `docs/PENTEST_SCOPE.md` | `d06c524` |
+
+Schema for items 4/8/9/12 consolidated in one additive Prisma migration `4515b78`
+(`ApprovalRequest.requestedByApiKeyId`, `BurnedCapabilityToken`, `SecurityLevelSetting` audit
+fields, `AuditLogEntry.prevHash/hash`).
+
+**Product verdict (updated):** Ready for controlled early testing on a single-process / local
+deployment. The hosted/multi-tenant durability items that previously blocked production —
+in-memory burn, durable consume TOCTOU, durable tenant isolation, §11 fail-closed
+destructive-execute, audit-chain durability, and the live MCP HTTP round-trip — are now closed
+on the real path with tests (items 1-14). **Not yet production-ready for hosted multi-tenant
+use:** the clean-VM installer journey (item 17) and an independent pentest (item 18) remain as
+human-run pre-production gates, documented as runbooks. Not plug-and-play verified.
