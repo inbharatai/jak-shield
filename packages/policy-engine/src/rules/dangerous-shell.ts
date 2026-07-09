@@ -20,17 +20,42 @@ const DANGEROUS_PATTERNS: { pattern: RegExp; reason: string }[] = [
   { pattern: /\b(useradd|userdel|adduser|deluser)\b/i, reason: 'User account management' },
   { pattern: /\bnc\s+-l\b/i, reason: 'Netcat listener (potential reverse shell)' },
   { pattern: /\b\/etc\/(passwd|shadow|sudoers)\b/i, reason: 'Sensitive system file access' },
+  // Review item 11 — sensitive /proc / /sys / /dev targets reachable via ARGS
+  // (e.g. `cat /proc/self/environ` leaks the process env incl. secrets). The
+  // connector also blocks absolute-path args; this is defense-in-depth at the
+  // policy layer so the block surfaces even when a tool routes around the
+  // shell connector's own arg policy.
+  { pattern: /\/proc\/self\/(environ|maps|auxv|cmdline)\b|\/proc\/1\/(root|environ)\b|\/sys\/(class|kernel|devices)\/|\/dev\/(mem|kmem|port)\b/i, reason: 'Sensitive kernel/proc file access' },
 ];
 
 const TARGET_FIELDS = ['command', 'cmd', 'script', 'shell', 'args'];
 
+/**
+ * Build the policy-inspection string from the tool call.
+ *
+ * Review item 11 — the OLD code returned the FIRST string field it found
+ * (`command`) and never inspected the `args` array, so a `shell.run` call
+ * like `{ command: 'cat', args: ['/etc/passwd'] }` reduced to just `'cat'`
+ * and the destructive / sensitive-file patterns never saw the file path. The
+ * structured `command` + `args` form is now JOINED so the matcher sees the
+ * full effective command line. Other single-field forms (`cmd` / `script` /
+ * `shell`) are still scanned so a tool that passes the whole line in one
+ * field is covered.
+ */
 function extractCommand(req: ToolCallRequest): string {
   const args = req.args ?? {};
+  const parts: string[] = [];
+  const command = (args as Record<string, unknown>)['command'];
+  const argArr = (args as Record<string, unknown>)['args'];
+  if (typeof command === 'string') parts.push(command);
+  if (Array.isArray(argArr)) parts.push(argArr.map((a) => String(a)).join(' '));
   for (const f of TARGET_FIELDS) {
+    if (f === 'command' || f === 'args') continue; // already handled above
     const v = (args as Record<string, unknown>)[f];
-    if (typeof v === 'string') return v;
-    if (Array.isArray(v)) return v.join(' ');
+    if (typeof v === 'string') parts.push(v);
+    else if (Array.isArray(v)) parts.push(v.map((a) => String(a)).join(' '));
   }
+  if (parts.length) return parts.join(' ').trim();
   return JSON.stringify(args);
 }
 

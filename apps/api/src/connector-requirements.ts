@@ -88,10 +88,12 @@ export const CONNECTOR_REQUIREMENTS: ConnectorRequirement[] = [
   {
     connector: 'shell',
     displayName: 'Shell (allowlist-gated)',
-    description: 'Run a small allowlist of shell programs as argv (no metacharacters).',
+    description: 'Run a small allowlist of shell programs as argv (no metacharacters, absolute paths, or .. traversal in args).',
     required: [],
     optional: [
-      { name: 'SHIELD_SHELL_ALLOWLIST', description: 'Comma-separated allowlist; default: echo,ls,cat,…', sensitive: false },
+      { name: 'SHIELD_SHELL_ALLOWLIST', description: 'Comma-separated allowlist; default: echo,ls,pwd,whoami,hostname,date,uptime,df,du,uname (cat removed — restore only if needed)', sensitive: false },
+      { name: 'SHIELD_SHELL_ENABLED', description: "Set to 'false' to disable the shell connector on a profile (desktop default profile uses this)", sensitive: false },
+      { name: 'SHIELD_SHELL_SANDBOX_CWD', description: 'Fixed sandbox working directory the connector runs inside (caller-supplied cwd is always rejected)', sensitive: false },
     ],
   },
   {
