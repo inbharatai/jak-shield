@@ -25,14 +25,61 @@ const SECRET = (): Buffer => {
   return Buffer.from(env, 'utf8');
 };
 
-const BURNED = new Map<string, number>(); // jti → expiresAt
-const PRUNE_INTERVAL_MS = 60_000;
-let lastPrune = 0;
-function prune(): void {
-  const now = Date.now();
-  if (now - lastPrune < PRUNE_INTERVAL_MS) return;
-  for (const [jti, exp] of BURNED.entries()) if (exp * 1000 < now) BURNED.delete(jti);
-  lastPrune = now;
+/**
+ * Durable, atomic single-use burn ledger (review item 8). The capability token
+ * is single-use: a presented-but-valid token must be burned exactly once, and a
+ * replay (same jti) must be rejected. Previously this was an in-memory `Map`,
+ * so a process restart lost the burn ledger → a burned token became reusable
+ * after a reboot, and two concurrent verify calls could both burn (TOCTOU).
+ *
+ * `consumeOnce(jti, expiresAt, tenantId)` is the atomic primitive: it returns
+ * `true` iff THIS caller is the first to burn `jti` (the winner), and `false`
+ * if `jti` is already burned (replay). Implementations MUST be atomic across
+ * concurrent callers (in-process: no await between check-and-set; durable: a
+ * single conditional DB insert whose unique-jti constraint makes a replay
+ * insert fail). Implementations SHOULD prune entries past `expiresAt`.
+ *
+ * The default `InMemoryTokenConsumptionStore` preserves the prior single-process
+ * behavior (plus pruning). Hosted deployments swap in a durable store at boot
+ * via `setTokenConsumptionStore` (see PrismaTokenConsumptionStore in
+ * @jak-shield/approval-gateway, wired when DATABASE_URL is present).
+ */
+export interface TokenConsumptionStore {
+  consumeOnce(jti: string, expiresAt: number, tenantId: string): Promise<boolean>;
+}
+
+export class InMemoryTokenConsumptionStore implements TokenConsumptionStore {
+  private burned = new Map<string, number>(); // jti → expiresAt (unix seconds)
+  private lastPrune = 0;
+  private readonly pruneIntervalMs: number;
+
+  constructor(pruneIntervalMs = 60_000) {
+    this.pruneIntervalMs = pruneIntervalMs;
+  }
+
+  async consumeOnce(jti: string, expiresAt: number, _tenantId: string): Promise<boolean> {
+    const now = Date.now();
+    if (now - this.lastPrune >= this.pruneIntervalMs) {
+      for (const [j, exp] of this.burned.entries()) if (exp * 1000 < now) this.burned.delete(j);
+      this.lastPrune = now;
+    }
+    // Atomic within one event loop: no await between the has-check and the set.
+    if (this.burned.has(jti)) return false;
+    this.burned.set(jti, expiresAt);
+    return true;
+  }
+}
+
+let tokenConsumptionStore: TokenConsumptionStore = new InMemoryTokenConsumptionStore();
+
+/** Swap the burn ledger (e.g. to a Prisma-backed store at boot in hosted mode). */
+export function setTokenConsumptionStore(store: TokenConsumptionStore): void {
+  tokenConsumptionStore = store;
+}
+
+/** Reset to the in-memory default — used by tests to isolate the burn ledger. */
+export function resetTokenConsumptionStore(): void {
+  tokenConsumptionStore = new InMemoryTokenConsumptionStore();
 }
 
 function b64url(buf: Buffer | string): string {
@@ -106,11 +153,10 @@ export interface VerifyResult {
   claims?: CapabilityClaims;
 }
 
-export function verifyCapability(
+export async function verifyCapability(
   token: string,
   expected: { tenantId: string; toolName: string; args: unknown },
-): VerifyResult {
-  prune();
+): Promise<VerifyResult> {
   const parts = token.split('.');
   if (parts.length !== 3) return { ok: false, reason: 'malformed token' };
   try {
@@ -128,8 +174,12 @@ export function verifyCapability(
     if (claims.tid !== expected.tenantId) return { ok: false, reason: 'tenant mismatch' };
     if (claims.tn !== expected.toolName) return { ok: false, reason: 'tool mismatch' };
     if (claims.ah !== hashArgs(expected.args)) return { ok: false, reason: 'args mismatch' };
-    if (BURNED.has(claims.jti)) return { ok: false, reason: 'already used' };
-    BURNED.set(claims.jti, claims.exp);
+    // Atomic single-use burn (review item 8): the store is the single source of
+    // truth — exactly one of N concurrent callers wins (returns true); a replay
+    // or a token burned before a restart returns false → 'already used'. This
+    // closes both the in-process TOCTOU and the restart-lost-burn-ledger gap.
+    const consumed = await tokenConsumptionStore.consumeOnce(claims.jti, claims.exp, claims.tid);
+    if (!consumed) return { ok: false, reason: 'already used' };
     return { ok: true, claims };
   } catch (err) {
     return { ok: false, reason: `parse error: ${(err as Error).message}` };

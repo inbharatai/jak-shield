@@ -111,15 +111,15 @@ describe('P1-22 capability tokens — JAK_SHIELD_CAP_TOKEN_SECRET is its own key
     delete process.env.JAK_SHIELD_JWT_SECRET;
   });
 
-  it('a token signed with CAP_TOKEN_SECRET does not verify once that key is removed (distinct from the dev fallback / JWT)', () => {
+  it('a token signed with CAP_TOKEN_SECRET does not verify once that key is removed (distinct from the dev fallback / JWT)', async () => {
     process.env.JAK_SHIELD_CAP_TOKEN_SECRET = 'cap-key';
     const t1 = issueCapability({ tenantId: 't', toolName: 'x', args: { a: 1 } });
-    expect(verifyCapability(t1, { tenantId: 't', toolName: 'x', args: { a: 1 } }).ok).toBe(true);
+    expect((await verifyCapability(t1, { tenantId: 't', toolName: 'x', args: { a: 1 } })).ok).toBe(true);
     // A second token (fresh jti) signed with cap-key; remove the cap key so
     // verification falls back to the dev default / JWT — must NOT verify.
     const t2 = issueCapability({ tenantId: 't', toolName: 'x', args: { a: 1 } });
     delete process.env.JAK_SHIELD_CAP_TOKEN_SECRET;
-    expect(verifyCapability(t2, { tenantId: 't', toolName: 'x', args: { a: 1 } }).ok).toBe(false);
+    expect((await verifyCapability(t2, { tenantId: 't', toolName: 'x', args: { a: 1 } })).ok).toBe(false);
   });
 });
 

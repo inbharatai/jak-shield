@@ -1,43 +1,51 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { hashArgs, issueCapability, verifyCapability } from '../capability-tokens.js';
+import {
+  hashArgs,
+  issueCapability,
+  verifyCapability,
+  resetTokenConsumptionStore,
+} from '../capability-tokens.js';
 
 describe('capability tokens', () => {
   beforeEach(() => {
     process.env.JAK_SHIELD_CAP_TOKEN_SECRET = 'test-cap-secret';
+    // Isolate the burn ledger per test (review item 8 made it a module-global
+    // store; reset so one test's burn cannot affect another).
+    resetTokenConsumptionStore();
   });
 
-  test('round-trip: issue + verify with matching tenant/tool/args', () => {
+  test('round-trip: issue + verify with matching tenant/tool/args', async () => {
     const token = issueCapability({ tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x@y.com' } });
-    const v = verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x@y.com' } });
+    const v = await verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x@y.com' } });
     expect(v.ok).toBe(true);
   });
 
-  test('single-use: second verify burns', () => {
+  test('single-use: second verify burns', async () => {
     const token = issueCapability({ tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x' } });
-    const first = verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x' } });
+    const first = await verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x' } });
     expect(first.ok).toBe(true);
-    const second = verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x' } });
+    const second = await verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x' } });
     expect(second.ok).toBe(false);
     expect(second.reason).toBe('already used');
   });
 
-  test('wrong tenant rejected', () => {
+  test('wrong tenant rejected', async () => {
     const token = issueCapability({ tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x' } });
-    const v = verifyCapability(token, { tenantId: 't2', toolName: 'gmail.send_email', args: { to: 'x' } });
+    const v = await verifyCapability(token, { tenantId: 't2', toolName: 'gmail.send_email', args: { to: 'x' } });
     expect(v.ok).toBe(false);
     expect(v.reason).toBe('tenant mismatch');
   });
 
-  test('wrong tool rejected', () => {
+  test('wrong tool rejected', async () => {
     const token = issueCapability({ tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'x' } });
-    const v = verifyCapability(token, { tenantId: 't1', toolName: 'shell.run', args: { to: 'x' } });
+    const v = await verifyCapability(token, { tenantId: 't1', toolName: 'shell.run', args: { to: 'x' } });
     expect(v.ok).toBe(false);
     expect(v.reason).toBe('tool mismatch');
   });
 
-  test('different args rejected', () => {
+  test('different args rejected', async () => {
     const token = issueCapability({ tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'a@y.com' } });
-    const v = verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'b@y.com' } });
+    const v = await verifyCapability(token, { tenantId: 't1', toolName: 'gmail.send_email', args: { to: 'b@y.com' } });
     expect(v.ok).toBe(false);
     expect(v.reason).toBe('args mismatch');
   });
@@ -45,15 +53,15 @@ describe('capability tokens', () => {
   test('expired token rejected', async () => {
     const token = issueCapability({ tenantId: 't1', toolName: 'x', args: {}, ttlSeconds: 1 });
     await new Promise((r) => setTimeout(r, 2100));
-    const v = verifyCapability(token, { tenantId: 't1', toolName: 'x', args: {} });
+    const v = await verifyCapability(token, { tenantId: 't1', toolName: 'x', args: {} });
     expect(v.ok).toBe(false);
     expect(v.reason).toBe('expired');
   });
 
-  test('tampered token rejected', () => {
+  test('tampered token rejected', async () => {
     const token = issueCapability({ tenantId: 't1', toolName: 'x', args: {} });
     const tampered = token.slice(0, -3) + 'AAA';
-    const v = verifyCapability(tampered, { tenantId: 't1', toolName: 'x', args: {} });
+    const v = await verifyCapability(tampered, { tenantId: 't1', toolName: 'x', args: {} });
     expect(v.ok).toBe(false);
   });
 

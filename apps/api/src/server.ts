@@ -4,9 +4,9 @@ import helmet from '@fastify/helmet';
 import cookie from '@fastify/cookie';
 import { createLogger } from '@jak-shield/shared';
 import { assertSigningSecretReady } from '@jak-shield/core';
-import { assertCapabilityPolicyReady } from '@jak-shield/policy-engine';
+import { assertCapabilityPolicyReady, setTokenConsumptionStore } from '@jak-shield/policy-engine';
 import { registerAllConnectors } from '@jak-shield/connectors-bundle';
-import { getDurableSettingsStore } from '@jak-shield/approval-gateway';
+import { getDurableSettingsStore, PrismaTokenConsumptionStore } from '@jak-shield/approval-gateway';
 import { setSettingsStore, loadSettings } from '@jak-shield/risk-detectors';
 import { httpRequestCounter } from '@jak-shield/observability';
 import { approvalsRoutes } from './routes/approvals.js';
@@ -54,6 +54,12 @@ async function main(): Promise<void> {
   // mode from it so the REST control endpoints persist + restore state.
   const durableSettings = getDurableSettingsStore();
   if (durableSettings) setSettingsStore(durableSettings);
+  // Review item 8: durable cap-token burn ledger when hosted (DATABASE_URL),
+  // so a burned single-use capability token stays burned across a restart.
+  if (process.env.DATABASE_URL) {
+    setTokenConsumptionStore(new PrismaTokenConsumptionStore());
+    log.info('Using PrismaTokenConsumptionStore (DATABASE_URL configured) — durable cap-token burn');
+  }
   try {
     await loadSettings();
   } catch (err) {

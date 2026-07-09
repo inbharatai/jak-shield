@@ -4,7 +4,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createShieldServer, bootSettings } from './server.js';
 import { createLogger, UserRole } from '@jak-shield/shared';
 import { assertSigningSecretReady } from '@jak-shield/core';
-import { assertCapabilityPolicyReady } from '@jak-shield/policy-engine';
+import { assertCapabilityPolicyReady, setTokenConsumptionStore } from '@jak-shield/policy-engine';
+import { PrismaTokenConsumptionStore } from '@jak-shield/approval-gateway';
 import { hasScope, validateApiKey, roleFromScopes } from '@jak-shield/auth';
 import { setTenantContext, clearTenantContext } from './tenant-context.js';
 
@@ -39,6 +40,13 @@ async function main(): Promise<void> {
   assertSigningSecretReady();
   assertCapabilityPolicyReady();
   await bootSettings();
+  // Review item 8: swap the in-memory cap-token burn ledger for a durable
+  // Postgres-backed store when hosted, so a burned single-use token stays burned
+  // across a restart (the in-memory Map was lost on reboot → replayable token).
+  if (process.env.DATABASE_URL) {
+    setTokenConsumptionStore(new PrismaTokenConsumptionStore());
+    log.info('Using PrismaTokenConsumptionStore (DATABASE_URL configured) — durable cap-token burn');
+  }
   const httpServer = createServer(async (req, res) => {
     if (req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });

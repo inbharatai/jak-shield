@@ -527,7 +527,7 @@ export const SHIELD_TOOLS: ShieldToolDefinition[] = [
     async handler(input) {
       const i = input as { token: string; tool_name: string; args: Record<string, unknown>; context?: Record<string, string> };
       const ctx = makeContext(ctxFrom(i.context));
-      return verifyCapability(i.token, { tenantId: ctx.tenantId, toolName: i.tool_name, args: i.args ?? {} });
+      return await verifyCapability(i.token, { tenantId: ctx.tenantId, toolName: i.tool_name, args: i.args ?? {} });
     },
   },
 

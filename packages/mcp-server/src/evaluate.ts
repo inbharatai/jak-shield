@@ -218,7 +218,7 @@ export async function evaluateAndMaybeExecute(
       // so the next calls run tightened. A presented-but-invalid token does NOT
       // lift the block; the block stands and the rejection is audited.
       if (options.overrideToken) {
-        const v = verifyCapability(options.overrideToken, {
+        const v = await verifyCapability(options.overrideToken, {
           tenantId: req.context.tenantId,
           toolName: `override:${finalDecision.rule ?? 'unknown'}`,
           args: req.args ?? {},
@@ -527,7 +527,7 @@ async function executeConnector(
       });
       return { decision: blocked };
     }
-    const v = verifyCapability(token, {
+    const v = await verifyCapability(token, {
       tenantId: req.context.tenantId,
       toolName: req.toolName,
       args: req.args ?? {},
