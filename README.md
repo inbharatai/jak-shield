@@ -18,16 +18,14 @@ JAK Shield evaluates tool calls before execution, redacts sensitive data, requir
 
 ## Badges
 
-| | |
-|---|---|
-| Build | ![build](https://github.com/inbharatai/jak-shield/actions/workflows/ci.yml/badge.svg) |
-| Tests | ![tests](https://github.com/inbharatai/jak-shield/actions/workflows/ci.yml/badge.svg) |
-| Licence | ![license](https://img.shields.io/badge/license-MIT-blue.svg) |
-| Node | ![node](https://img.shields.io/badge/node-%E2%89%A520-339933.svg) |
-| pnpm | ![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-f69220.svg) |
-| MCP SDK | ![mcp](https://img.shields.io/badge/MCP%20SDK-1.29-6f42c1.svg) |
+[![CI](https://github.com/inbharatai/jak-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/inbharatai/jak-shield/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%E2%89%A520-339933.svg)](https://nodejs.org)
+[![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-f69220.svg)](https://pnpm.io)
+[![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.29-6f42c1.svg)](https://modelcontextprotocol.io)
+[![Status](https://img.shields.io/badge/status-ready%20for%20early%20testing-yellow.svg)](#security-boundaries-and-limitations)
 
-> Numeric snapshots below (test counts, benchmark, latency) are **verified snapshots**, not live badges — see [Verified engineering snapshot](#verified-engineering-snapshot). Static count badges go stale silently, so they are kept here only for things that change rarely (licence, Node/pnpm floor, MCP SDK major).
+> Numeric snapshots below (test counts, benchmark, latency) are **verified snapshots**, not live badges — see [Verified engineering snapshot](#verified-engineering-snapshot). Static count badges go stale silently, so they are kept here only for things that change rarely (licence, Node/pnpm floor, MCP SDK major, release status).
 
 ---
 
@@ -36,6 +34,15 @@ JAK Shield evaluates tool calls before execution, redacts sensitive data, requir
 [Quick start](#quick-start) · [Capabilities](#core-capabilities) · [Floodgate & security levels](#floodgate-and-security-levels) · [Artifact scanners](#artifact-scanners-and-honest-limits) · [Connectors](#connector-families-and-operations) · [Security model](#security-model) · [Test snapshot](#verified-engineering-snapshot) · [Desktop installer](#desktop-installer-status) · [Limitations](#security-boundaries-and-limitations) · [Repo structure](#repository-structure) · [Docs](#documentation) · [Contributing](#contributing) · [Roadmap](#roadmap) · [Licence](#licence-and-responsible-disclosure)
 
 **Community:** [GitHub Discussions](https://github.com/inbharatai/jak-shield/discussions) · [Issues](https://github.com/inbharatai/jak-shield/issues) · [SECURITY.md](SECURITY.md)
+
+---
+
+## Why JAK Shield
+
+- **Deterministic, not probabilistic.** A fixed policy pipeline decides `allow / redact / requires_approval / rewrite / block` *before* a tool runs — a non-bypassable hard block cannot be talked away by the model.
+- **Tamper-evident by design.** Every decision is HMAC-SHA256 signed with key rotation; the floodgate trail is a hash-chained ring buffer; `findings[]` are bound into the signed canonical.
+- **MCP-native, plus REST.** One engine over MCP stdio, MCP HTTP (Streamable HTTP), and a Fastify REST API — drop it in front of Claude Desktop, Cursor, or a custom agent.
+- **Local-first.** Loopback by default; the desktop build runs on your machine, not a hosted gateway you have to trust.
 
 ---
 
@@ -358,7 +365,7 @@ See [SECURITY.md](SECURITY.md) for responsible disclosure.
 
 ## Verified engineering snapshot
 
-Verified on **2026-07-09** at commit **`d938c18`** (Node v24.13.0, pnpm 9.15.4, Windows 11). Re-run with `pnpm typecheck && pnpm lint && pnpm build && pnpm test:unit && pnpm bench`.
+Verified on **2026-07-09** at code commit **`d938c18`** (Node v24.13.0, pnpm 9.15.4, Windows 11). Documentation-only commits after that do not re-run the gate. Re-run with `pnpm typecheck && pnpm lint && pnpm build && pnpm test:unit && pnpm bench`.
 
 | Gate | Result |
 |---|---:|
