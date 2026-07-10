@@ -365,21 +365,21 @@ See [SECURITY.md](SECURITY.md) for responsible disclosure.
 
 ## Verified engineering snapshot
 
-Verified on **2026-07-09** at code commit **`d938c18`** (Node v24.13.0, pnpm 9.15.4, Windows 11). Documentation-only commits after that do not re-run the gate. Re-run with `pnpm typecheck && pnpm lint && pnpm build && pnpm test:unit && pnpm bench`.
+Gate numbers as recorded for the **items 1-18 hardening pass** at code commit **`9180caa`** (Node v24.13.0, pnpm 9.15.4, Windows 11; CI-green run `29068460229` on 2026-07-10). The authoritative per-item record + a second-review open-defects table live in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md). Re-run with `pnpm typecheck && pnpm lint && pnpm build && pnpm test:unit && pnpm bench`.
 
 | Gate | Result |
 |---|---:|
 | Typecheck | `63/63` tasks |
 | Lint | zero warnings (`eslint . --max-warnings=0`) |
 | Build | `35/35` tasks |
-| Unit tests (root `vitest run`) | **772 passing**, 89 test files, 0 failing |
-| Security suite (`tests/` vitest) | **221 passing**, 27 test files (a subset of the 772 above — not added) |
+| Unit tests (root `vitest run`) | **874 passing**, 101 test files, 0 failing |
+| Security suite (`tests/` vitest) | **308 passing**, 36 test files (a subset of the 874 above — not added) |
 | Adversarial benchmark | `56/56` scenarios, 0 failures |
 | Install harness (`apps/desktop/tests/install-e2e.mjs`) | `21 PASS / 3 BLOCKED / 0 FAIL` (prior run 2026-07-07, not re-run at this commit) |
 | Dependency audit (`pnpm audit` + `--prod`) | `0` known advisories |
 | Decision latency SLO | p95 **below 50 ms** in the repository benchmark |
 
-**What the "772 tests" number means:** the single root `pnpm test:unit` (`vitest run`) pass across the whole repository. The `tests/` security suite (221) and the per-package workspace runs are subsets of this run and are **not** added into it. The security suite grew from 45 → 221 across the security-enforcement work (P0-1 … P1-22 hostile re-verification); the full finding-to-code matrix is in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md).
+**What the "874 tests" number means:** the single root `pnpm test:unit` (`vitest run`) pass across the whole repository. The `tests/` security suite (308) and the per-package workspace runs are subsets of this run and are **not** added into it. The security suite grew from 45 → 308 across the security-enforcement work (P0-1 … P1-22 hostile re-verification) + the items 1-18 hardening pass; the full finding-to-code matrix is in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md).
 
 **Latency — three distinct measurements, not merged:**
 
@@ -459,12 +459,14 @@ JAK Shield has a substantial, technically interesting security engine. It is **n
 - **Live MCP HTTP A/B round-trip** (review items 13 + 14) — `tests/security/mcp-http-isolation.test.ts` boots the real `createMcpHttpServer` on an ephemeral port and drives two tenants / two roles / the 401/403/413/405/415/404 gates over real HTTP. The MCP HTTP gateway also defaults to loopback, refuses to boot unauthenticated on 0.0.0.0, caps the request body (413), restricts methods/content-types, sets slow-client timeouts, bounds + expires the per-tenant transport cache, and propagates tenant context via `withTenantContext`.
 - **§11 fail-closed destructive execute path** (review item 12) — a high-risk connector requires a durable audit ack before executing; if the audit store is unavailable the call is BLOCKed (`audit-fail-closed`), not executed unaudited. See item 15 above.
 
-**Still open / pre-production gates (the only remaining "not production-ready" caveats):**
+**Still open — two kinds of remaining work, not one:**
 
-- **Clean-VM installer journey** (review item 17) — the desktop installer is verified on a fresh Windows 11 VM via `docs/RELEASE_VM_TEST_RUNBOOK.md` (install → loopback-bind check → core-flow smoke → autostart + OS-restart persistence → uninstall residue). Env-blocked (GUI VM + Developer Mode + real reboot); a human-run gate, not a test.
-- **Independent pentest** (review item 18) — `docs/PENTEST_SCOPE.md` scopes an external test of the hosted multi-tenant surface (cross-tenant creds, approvals/SoD, scopes/role, cap-token durability, Floodgate durability, SSRF, shell, audit chain, MCP HTTP) mapped to fix items 1-13. Env-blocked (independent tester + provisioned hosted deployment); a human-run gate, not a test.
+- **Second-review open code defects (2026-07-10)** — a second external review of `main` @ `9180caa` (verified against the code; see `docs/SECURITY_ENFORCEMENT_VERIFICATION.md`) found release-blocking defects that are **not yet fixed**: unauthenticated hosted control/info REST routes (cross-tenant audit read via `?tenantId=`, unauth policy/watchlist mutation, `/api/local` config writes, `/api/diagnostics` secret/path leak, plus open `/api/stream/approvals` + `/api/risk/*` + `/api/policies`); approval records not cryptographically bound to the reviewer's view (caller-supplied `argsHash`/`argsRedacted`); non-atomic `decide()` + global `expireStale()`; fail-open Floodgate + audit hydration; audit chain forking under concurrency + `ConsoleAuditSink` making the item-12 fail-closed gate a no-op; 64-bit (cap/override) + weakly-canonicalized arg hashes; MCP boot latch + narrow bind guard + per-tenant transport cache + predictable session ids; shell not actually disabled on desktop; unresolved HTTPS DNS-rebinding + IPv6 multicast gap. These are open **code** work — the remaining "not production-ready" caveat is not limited to human-run gates.
+- **Pre-production human-run gates** (in addition to the code work above):
+  - **Clean-VM installer journey** (review item 17) — `docs/RELEASE_VM_TEST_RUNBOOK.md`. Env-blocked (GUI VM + Developer Mode + real reboot); a human-run gate, not a test.
+  - **Independent pentest** (review item 18) — `docs/PENTEST_SCOPE.md`. Env-blocked (independent tester + provisioned hosted deployment); a human-run gate, not a test.
 
-**Also not claimed:** no SOC 2 certification; no completed independent penetration test; no clean-VM desktop acceptance test; compliance tags are hints; deterministic rules are not a replacement for an independent security review; a clean media scan is not proof of authenticity. The code-level findings (review items 1-18) are resolved with real-path tests; the two human-run gates above (items 17 + 18) are prerequisites for any hosted multi-tenant production deploy, not code defects.
+**Also not claimed:** no SOC 2 certification; no completed independent penetration test; no clean-VM desktop acceptance test; compliance tags are hints; deterministic rules are not a replacement for an independent security review; a clean media scan is not proof of authenticity. The round-1 code-level findings (review items 1-18) are resolved with real-path tests and merged to `main` @ `9180caa`, **but a subsequent review found the additional open defects above** — so "code-level findings resolved" is no longer the complete picture.
 
 The original 22-item audit with file:line evidence lives in `docs/README_AUDIT.md`; the post-fix finding-to-code matrix with real-path test evidence lives in [`docs/SECURITY_ENFORCEMENT_VERIFICATION.md`](docs/SECURITY_ENFORCEMENT_VERIFICATION.md).
 
@@ -487,7 +489,7 @@ packages/
   dlp/            PII (27 floor + 4 NER-only) + secret (12) detection and redaction
   core/           decision constructors, HMAC signing, capability tokens
   auth/           credentials, api-keys, invitations, passwords
-  audit-log/      audit sinks (signed floodgate trail; general log unsigned)
+  audit-log/      per-tenant signed audit hash chain (durable when DATABASE_URL set; see item 12)
   approval-gateway/  approval queue (Prisma)
   openai-classifier/  optional escalate-only classifier
   observability/  Prometheus counters
@@ -495,7 +497,7 @@ packages/
   adapters/       gemini, vercel-ai, langchain reference adapters
   shared, pr-review
 bench/            56-scenario adversarial benchmark + latency
-tests/            security suite (221 tests — P0-1 … P1-22 real-path enforcement)
+tests/            security suite (308 tests — P0-1 … P1-22 + items 1-18 real-path enforcement)
 packaging/        claude-desktop .mcpb bundles
 .github/workflows/ ci.yml, package.yml, jak-shield-pr-review.yml
 ```
@@ -531,12 +533,13 @@ The CI gate runs root `pnpm lint` (`eslint . --max-warnings=0`); use the same lo
 - ~~§11 fail-closed destructive execute path~~ + ~~signed/hash-chained general audit log~~: **done** (review item 12; per-tenant durable chain + high-risk fail-closed audit ack; operational log stays fail-open by design).
 - Cross-tenant credential isolation (Gmail/Drive token cache, credential-runtime process.env fallback, social publishers) + approval SoD/scope/role + API-key scope enforcement + atomic tenant-scoped consume + per-tenant Floodgate durability + SSRF IPv6/TOCTOU + shell.run arg sandbox: **done** (review items 1-11).
 - CI frozen-lockfile + `pnpm audit --prod` gate: **done** (review item 15).
+- **Second-review open defects (2026-07-10)** — unauthenticated hosted REST surface (audit/risk/local/diagnostics + SSE + policies), approval-integrity binding (caller-supplied `argsHash`), non-atomic `decide()` + global `expireStale()`, fail-open Floodgate/audit hydration, audit concurrency fork + `ConsoleAuditSink` fail-closed no-op, 64-bit/weak arg hashes, MCP boot latch + narrow bind guard + per-tenant transport + predictable session ids, shell not disabled on desktop, HTTPS rebinding + IPv6 multicast gap. **Open; not yet fixed.** See `docs/SECURITY_ENFORCEMENT_VERIFICATION.md`.
 - **Per-tenant floodgate/security-level hot path** + durable tenant isolation that does not require `DATABASE_URL`.
 - Desktop health state machine + port-collision handling.
 - SQL tokenizer (replace brittle regexes).
 - **Clean-VM acceptance** (review item 17, `docs/RELEASE_VM_TEST_RUNBOOK.md`) + **independent pentest** (review item 18, `docs/PENTEST_SCOPE.md`) → move status past "Ready for controlled early testing." Both env-blocked human-run gates.
 
-Status will move to **Plug-and-play verified** only after the full clean-Windows install → onboarding → restart → autostart → uninstall-and-restore journey passes on a clean VM (item 17). **Production-ready** requires, beyond that, an independent penetration test (item 18) and a formal threat-model review.
+Status will move to **Plug-and-play verified** only after the full clean-Windows install → onboarding → restart → autostart → uninstall-and-restore journey passes on a clean VM (item 17). **Production-ready** requires, beyond that, closing the second-review open defects above, an independent penetration test (item 18), and a formal threat-model review.
 
 ---
 

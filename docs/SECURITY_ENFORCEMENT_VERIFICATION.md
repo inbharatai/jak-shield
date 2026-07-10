@@ -363,10 +363,12 @@ NOT in that fix scope and remained documented.
 hosted production and adds the release-engineering gates. The previously-open "no live MCP HTTP
 round-trip for P0-5/P0-7/P1-18", "single-use burn is in-memory", "durable consume TOCTOU",
 "durable tenant isolation", and "§11 fail-closed destructive-execute not implemented" are now
-resolved on the real path with tests (see the per-item evidence below). After this pass the
-codebase's "not production-ready" caveats are limited to two human-run pre-production gates: the
-clean-VM installer journey (item 17) and an independent pentest (item 18) — both documented as
-runbooks, not code defects.
+resolved on the real path with tests (see the per-item evidence below). After this pass, a
+**second external review (2026-07-10)** verified additional OPEN defects in hosted authorization,
+approval integrity, Floodgate/audit durability, audit concurrency, and crypto binding (see
+"Second external review (2026-07-10) — verified OPEN defects" below). The "not production-ready"
+caveats are therefore **no longer limited** to the two human-run pre-production gates (item 17
+clean-VM + item 18 pentest); those gates remain, but they are not the only remaining work.
 
 ### Gate (this branch, 2026-07-09, after items 1-18)
 - `pnpm lint` — 0 problems (`eslint . --ext .ts,.tsx --max-warnings=0`)
@@ -379,8 +381,11 @@ runbooks, not code defects.
 
 ### Security hardening follow-up (items 1-18) — per-item evidence
 
-External code review items 1-18, fixed on `security/hardening-review-1-18` off `main` @ `03a7f86`,
-per-item commits with tests. Not pushed/merged (awaiting user direction).
+External code review items 1-18, fixed in 14 per-item commits with tests, **pushed +
+fast-forward merged to `main` single-trunk 2026-07-10 (`03a7f86..9180caa`); the feature branch
+`security/hardening-review-1-18` was later deleted — `main` @ `9180caa` is the source of truth.**
+CI on `9180caa` is green (run `29068460229`; frozen-lockfile + `pnpm audit --prod --audit-level=high`
+held, "No known vulnerabilities found").
 
 | Item | Fix | Test | Commit |
 |------|-----|------|--------|
@@ -408,9 +413,49 @@ Schema for items 4/8/9/12 consolidated in one additive Prisma migration `4515b78
 fields, `AuditLogEntry.prevHash/hash`).
 
 **Product verdict (updated):** Ready for controlled early testing on a single-process / local
-deployment. The hosted/multi-tenant durability items that previously blocked production —
-in-memory burn, durable consume TOCTOU, durable tenant isolation, §11 fail-closed
-destructive-execute, audit-chain durability, and the live MCP HTTP round-trip — are now closed
-on the real path with tests (items 1-14). **Not yet production-ready for hosted multi-tenant
-use:** the clean-VM installer journey (item 17) and an independent pentest (item 18) remain as
-human-run pre-production gates, documented as runbooks. Not plug-and-play verified.
+deployment. The hosted/multi-tenant durability items that round 1 targeted — in-memory burn,
+durable consume TOCTOU, durable tenant isolation, §11 fail-closed destructive-execute,
+audit-chain durability, and the live MCP HTTP round-trip — are closed on the real path with tests
+(items 1-14). **Not yet production-ready for hosted multi-tenant use.** A second external review
+(2026-07-10, see below) verified that round-1 items 1-14 are closed, but found **additional
+release-blocking defects that remain OPEN**: unauthenticated hosted control/info REST routes
+(incl. cross-tenant audit read + policy/watchlist mutation + `/api/local` + `/api/diagnostics`),
+approval records not cryptographically bound to the reviewer's view, non-atomic `decide()` +
+global `expireStale()`, fail-open Floodgate + audit hydration, audit chain forking under
+concurrency + `ConsoleAuditSink` making the item-12 fail-closed gate a no-op, 64-bit
+(cap/override) + weakly-canonicalized arg hashes, MCP boot latch + narrow bind guard +
+per-tenant transport cache + predictable session ids, shell not actually disabled on desktop, and
+the unresolved HTTPS DNS-rebinding + IPv6 multicast gap. The clean-VM journey (item 17) and
+independent pentest (item 18) remain as **additional** human-run pre-production gates. Not
+plug-and-play verified.
+
+### Second external review (2026-07-10) — verified OPEN defects
+
+A second external review of `main` @ `9180caa` found 11 additional findings. Each was verified
+against the current code (parallel audit); verdicts and `file:line` evidence below. These are
+**release-blocking for hosted multi-tenant use** and are **NOT yet fixed** — this is a
+docs-honesty update only; code fixes are deferred pending a scope decision.
+
+| # | Finding | Verdict | Evidence |
+|---|---------|---------|----------|
+| 1 | Unauthenticated hosted REST surface | **CONFIRMED** (worse than reported) | `/api/audit` honors `?tenantId=` unauthed (`routes/audit.ts:14`); risk policy/watchlists mutate default tenant via `optionalAuth` (`routes/risk.ts:120,133,151,167,178`); `/api/local` mounted unconditionally auth-optional, writes Claude Desktop config (`server.ts:129`, `routes/local.ts:26`); `/api/diagnostics` fully open, leaks secret-config booleans + FS paths (`routes/diagnostics.ts:23`). Reviewer missed: `/api/stream/approvals` SSE (cross-tenant leak), `/api/risk/scan`, `/api/risk/verify`, `/api/risk/policy-modes`, `/api/policies`, `/api/policies/:name` also open. No `JAK_SHIELD_MODE` concept. |
+| 2 | Approval not bound to reviewer's view | **CONFIRMED** | `POST /api/approvals` takes caller-supplied `argsRedacted` + `argsHash` (`routes/approvals.ts:46-65`); grant signs caller hash verbatim (`routes/approvals.ts:136-142`, `core/sign-approval-grant.ts:128`); redacted view never bound to hash. |
+| 3 | `decide()` not atomic/lifecycle-safe | **CONFIRMED** | WHERE `{id}` only — no status/expiry/tenant/consumed guard (`prisma-queue.ts:58`); `DecideApprovalInput` has no `tenantId` (`queue.ts:28-33`); `expireStale()` global across tenants (`prisma-queue.ts:70-71`). file/memory queues identical. |
+| 4 | Floodgate hydration fails open | **CONFIRMED** (all 3) | hydration catch returns empty map (`security-level.ts:480`); boot catches + continues (`server.ts:71-75`); tighten persistence fire-and-forget, errors swallowed (`security-level.ts:358/383`, `store.ts:550-558`). |
+| 5 | Audit chain forks under concurrency; Console sink makes item-12 fail-closed a no-op | **CONFIRMED** (all 4) | no serialization in `log()` (`audit-log/logger.ts:80-119`); Prisma insert no sequence/unique/CAS (`audit-log/prisma-sink.ts:16-35`, `schema.prisma:99-121`); hydration failure → genesis (`logger.ts:54-73`); `getAuditLogger()` picks `ConsoleAuditSink` when no `DATABASE_URL`/data-dir → item-12 fail-closed gate succeeds by printing to stdout (`logger.ts:143-145`, `mcp-server/evaluate.ts:573`). |
+| 6 | Arg hash 64-bit + weak canonicalization | **PARTIAL** | 64-bit for cap + override tokens (`capability-tokens.ts:104`); 128-bit for approval grants (`core/hash.ts:5`) — so "only 64 bits" overstates the grant path. Canonicalization weakness (NaN/Infinity→`"null"`, undefined→`"undefined"`, no strict reject) CONFIRMED for all 3 serializers. |
+| 7 | MCP boot latch | **CONFIRMED** | `booted = true` set before checks; bare boolean, no error-resetting promise (`mcp-server/http-server.ts:200-217`). |
+| 8 | Bind guard only checks `0.0.0.0` | **CONFIRMED** | exact-string `===` only (`http-server.ts:81-94`); `::`, `10.x`, `192.168.x`, public IP, hostname all pass with auth off. |
+| 9 | Transport per-tenant + predictable session ids + no close | **CONFIRMED** (all 3) | cache keyed by `tenantId` (`http-server.ts:114,139`); session id = `Date.now()`+`Math.random()` (`:136`); evicted transports `delete`d without `close()` (`:122-132,103-109`). |
+| 10 | Shell "disabled" not wired | **CONFIRMED** | `SHIELD_SHELL_ENABLED` only in connector comment/docs/tests; desktop `apiEnv()` does NOT set it (`service-manager.ts:121-135`) → default ENABLED; `execFile` bare-name→PATH; `SANDBOX_CWD` optional; relative paths usable (`shell/index.ts:83-87,32,38`). |
+| 11 | HTTPS rebinding unresolved + IPv6 gaps | **CONFIRMED** | HTTP pins IP, HTTPS keeps hostname → second DNS lookup can rebind (`network-policy.ts:326-334`, documented in code); `classifyIPv6` blocks only loopback/ULA/link-local, not multicast `ff00::/8` (`:164-190`). |
+
+**Reviewer error noted:** the review stated it "could not independently confirm a GitHub Actions
+result for current head `9180caa`" — CI run `29068460229` on `main` @ `9180caa` is
+`completed/success` (frozen-lockfile + `pnpm audit --prod --audit-level=high` held). Their CI
+lookup was incomplete; their code + doc claims hold up.
+
+**Honest positioning (revised):** Ready for controlled local / single-process testing. **Not
+ready for hosted multi-tenant production**, and the remaining work is **not** "just a clean-VM
+test + pentest" — the 11 defects above are open code work. Items 17 (clean-VM) + 18 (pentest)
+remain as additional human-run pre-production gates.
