@@ -372,7 +372,7 @@ clean-VM + item 18 pentest); those gates remain, but they are not the only remai
 
 ### Gate (this branch, 2026-07-09, after items 1-18)
 - `pnpm lint` — 0 problems (`eslint . --ext .ts,.tsx --max-warnings=0`)
-- `pnpm typecheck` — 25/25 packages OK
+- `pnpm typecheck` — 63/63 turbo tasks OK (25 workspace packages)
 - `pnpm build` — 35/35 tasks OK
 - `pnpm test:unit` — 101 files / 874 tests pass (0 fail)
 - security suite (`tests/` vitest) — 36 files / 308 tests pass (0 fail)
