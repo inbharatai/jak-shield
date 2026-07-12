@@ -15,11 +15,11 @@ updates:
     open-pull-requests-limit: 10
     groups:
       security:
-        update-types:
-          - "security-update"
+        applies-to: security-updates
         patterns:
           - "*"
       routine-minor-and-patch:
+        applies-to: version-updates
         update-types:
           - "minor"
           - "patch"
@@ -46,5 +46,6 @@ updates:
     open-pull-requests-limit: 5
     groups:
       github-actions:
+        applies-to: version-updates
         patterns:
           - "*"
