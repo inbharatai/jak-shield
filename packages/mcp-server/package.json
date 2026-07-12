@@ -38,7 +38,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "typescript": "^5.7.3",
+    "typescript": "^6.0.3",
     "vitest": "^3.2.6"
   },
   "license": "MIT",
