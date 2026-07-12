@@ -9,6 +9,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+permissions: read-all
+
 concurrency:
   group: jak-pr-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -17,14 +19,18 @@ jobs:
   risk-review:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
     # Disabled by default so importing the workflow does not auto-run on every
     # PR until a maintainer enables it. Remove the `false &&` guard (or replace
     # with a path/label filter) to activate.
     if: false && github.event.action == 'opened'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
