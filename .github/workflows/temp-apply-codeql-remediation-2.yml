@@ -5,10 +5,10 @@ on:
     types: [opened, synchronize, reopened]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  apply:
+  diagnose:
     if: github.event.pull_request.head.ref == 'fix/codeql-high-remediation-2' && github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -17,26 +17,22 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: fix/codeql-high-remediation-2
-          persist-credentials: true
+          persist-credentials: false
           fetch-depth: 1
           show-progress: false
 
-      - name: Apply deterministic source fixes
+      - name: Run remediation script and capture output
         shell: bash
         run: |
-          set -euxo pipefail
-          python3 scripts/apply-codeql-remediation-2.py
-          git restore --source=HEAD --worktree --staged .github/workflows/jak-shield-pr-review.yml
-          git restore --source=HEAD --worktree --staged .github/workflows/temp-codeql-remediation-2.yml
-          git status --short
+          set +e
+          python3 scripts/apply-codeql-remediation-2.py > remediation-diagnostic.log 2>&1
+          status=$?
+          printf 'exit_status=%s\n' "$status" >> remediation-diagnostic.log
+          exit 0
 
-      - name: Commit source fixes to remediation branch
-        shell: bash
-        run: |
-          set -euxo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git diff --cached --check
-          git commit -m "security: remediate remaining high CodeQL findings"
-          git push origin HEAD:fix/codeql-high-remediation-2
+      - name: Upload diagnostic
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: remediation-diagnostic
+          path: remediation-diagnostic.log
+          retention-days: 1
