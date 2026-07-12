@@ -12,7 +12,7 @@ describe('deep redaction prototype-pollution safety', () => {
     expect(({} as { polluted?: string }).polluted).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(legacy.redacted, '__proto__')).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(v2.redacted, '__proto__')).toBe(false);
-    expect(legacy.redacted.safe).toBe('[REDACTED_EMAIL]');
+    expect(legacy.redacted.safe).toBe('[REDACTED-EMAIL]');
     expect(v2.redacted.safe).toBe('[REDACTED-EMAIL]');
   });
 });
