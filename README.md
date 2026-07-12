@@ -19,6 +19,7 @@ JAK Shield evaluates tool calls before execution, redacts sensitive data, requir
 ## Badges
 
 [![CI](https://github.com/inbharatai/jak-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/inbharatai/jak-shield/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/inbharatai/jak-shield/badge)](https://scorecard.dev/viewer/?uri=github.com/inbharatai/jak-shield)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-339933.svg)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%E2%89%A59-f69220.svg)](https://pnpm.io)
