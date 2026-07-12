@@ -31,71 +31,60 @@ import { diagnosticsRoutes } from './routes/diagnostics.js';
 import { metricsRoute } from './routes/metrics.js';
 import { rateLimitMiddleware } from './middleware/rate-limit.js';
 import { resolveCorsOrigins } from './cors-origins.js';
+import {
+  allowsLocalManagementRoutes,
+  assertDeploymentProfileReady,
+  mustFailClosedOnHydration,
+  resolveDeploymentProfile,
+} from './deployment-profile.js';
 
 const log = createLogger('api');
 
 const PORT = Number(process.env.SHIELD_API_PORT ?? 4100);
-// Default to loopback. JAK Shield is a local-first security product: the API
-// must not be reachable from the network unless a deploy explicitly opts in.
-// Cloud/Docker deploys set SHIELD_API_HOST=0.0.0.0 (see Dockerfile.api +
-// .env.example); the desktop shell sets 127.0.0.1 explicitly regardless.
 const HOST = process.env.SHIELD_API_HOST ?? '127.0.0.1';
 
 async function main(): Promise<void> {
-  // Fail-boot if production secrets aren't configured.
+  const deploymentProfile = resolveDeploymentProfile(process.env);
+  assertDeploymentProfileReady(deploymentProfile, process.env);
+  log.info(`Deployment profile: ${deploymentProfile}`);
+
   assertSigningSecretReady();
-  // P1-18: fail closed if capability-token enforcement is ON (the production
-  // default) but the cap-token secret is the dev default — refuse to run with a
-  // guessable token-signing secret.
   assertCapabilityPolicyReady();
   registerAllConnectors();
 
-  // Inject the durable settings sink (Prisma when DATABASE_URL is set; else
-  // risk-detectors picks JSON-file/in-memory) and hydrate watchlists + policy
-  // mode from it so the REST control endpoints persist + restore state.
   const durableSettings = getDurableSettingsStore();
   if (durableSettings) setSettingsStore(durableSettings);
-  // Review item 8: durable cap-token burn ledger when hosted (DATABASE_URL),
-  // so a burned single-use capability token stays burned across a restart.
   if (process.env.DATABASE_URL) {
     setTokenConsumptionStore(new PrismaTokenConsumptionStore());
     log.info('Using PrismaTokenConsumptionStore (DATABASE_URL configured) — durable cap-token burn');
   }
+
   try {
     await loadSettings();
   } catch (err) {
-    log.error('settings hydration failed, using defaults', (err as Error).message);
+    const message = `settings hydration failed: ${(err as Error).message}`;
+    if (mustFailClosedOnHydration(deploymentProfile)) throw new Error(message, { cause: err });
+    log.error(`${message}; continuing only because this is not hosted-multi-tenant`);
   }
-  // Review item 9: rehydrate persisted per-tenant security-level overrides so a
-  // per-tenant Floodgate lockdown survives a restart (without this the override
-  // map is empty on boot → non-base tenants inherit base → lockdown lifts).
+
   try {
     await hydrateTenantSecurityOverrides();
   } catch (err) {
-    log.error('tenant security-state hydration failed', (err as Error).message);
+    const message = `tenant security-state hydration failed: ${(err as Error).message}`;
+    if (mustFailClosedOnHydration(deploymentProfile)) throw new Error(message, { cause: err });
+    log.error(`${message}; continuing only because this is not hosted-multi-tenant`);
   }
 
   const app = Fastify({ logger: false });
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cookie, { secret: process.env.JAK_SHIELD_COOKIE_SECRET ?? 'dev-cookie-secret-change-me' });
-  // CORS: a fixed allowlist, never a reflected arbitrary origin. With
-  // `origin: true` + credentials, any website the user visits could drive
-  // credentialed requests at the local API (and, in auth-optional local mode,
-  // act as admin — e.g. close the floodgate). resolveCorsOrigins() returns the
-  // narrow loopback set for a local/desktop install (127.0.0.1, localhost, [::1]
-  // on the dashboard port) or ONLY the configured cloud dashboard origin when
-  // SHIELD_DASHBOARD_URL points at a non-loopback host. See cors-origins.ts.
+
   const allowedOrigins = resolveCorsOrigins(process.env);
   await app.register(cors, {
     origin: allowedOrigins,
     credentials: true,
   });
 
-  // Recognized framework-level rate limiting for every API route. Health and
-  // metrics stay outside the limiter so local monitoring remains dependable.
-  // The stricter custom auth limiter below remains as a second layer against
-  // credential stuffing, while this plugin provides a uniform 60 req/min cap
-  // and standard rate-limit headers/429 responses across the full API surface.
   await app.register(rateLimit, {
     global: true,
     hook: 'preHandler',
@@ -108,7 +97,6 @@ async function main(): Promise<void> {
     },
   });
 
-  // Structured request log + per-request metric.
   app.addHook('onRequest', (req, _reply, done) => {
     (req as unknown as { __start: number }).__start = Date.now();
     done();
@@ -122,9 +110,6 @@ async function main(): Promise<void> {
     done();
   });
 
-  // Authentication receives an additional 10 req/min limiter. The global
-  // Fastify plugin above still covers these routes, while this tighter policy
-  // specifically slows password and session-token guessing.
   app.addHook('preHandler', async (req, reply) => {
     if (!req.url?.startsWith('/api/auth/')) return;
     await rateLimitMiddleware(req, reply);
@@ -146,11 +131,14 @@ async function main(): Promise<void> {
   app.register(billingRoutes, { prefix: '/api/billing' });
   app.register(riskRoutes, { prefix: '/api/risk' });
   app.register(floodgateRoutes, { prefix: '/api/floodgate' });
-  app.register(localRoutes, { prefix: '/api/local' });
-  app.register(diagnosticsRoutes, { prefix: '/api' });
+
+  if (allowsLocalManagementRoutes(deploymentProfile)) {
+    app.register(localRoutes, { prefix: '/api/local' });
+    app.register(diagnosticsRoutes, { prefix: '/api' });
+  }
+
   app.register(sseRoutes, { prefix: '/api/stream' });
 
-  // Graceful shutdown.
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, async () => {
       log.info(`Received ${signal}, draining…`);
