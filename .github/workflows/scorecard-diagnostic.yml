@@ -31,9 +31,21 @@ jobs:
           results_format: json
           publish_results: false
 
-      - name: Upload diagnostic result
+      - name: Fetch currently published public result
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error \
+            --retry 3 --retry-all-errors \
+            --proto '=https' --tlsv1.2 \
+            'https://api.scorecard.dev/projects/github.com/inbharatai/jak-shield' \
+            --output public-scorecard-result.json
+
+      - name: Upload diagnostic results
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
           name: openssf-scorecard-json
-          path: scorecard-results.json
+          path: |
+            scorecard-results.json
+            public-scorecard-result.json
           retention-days: 5
