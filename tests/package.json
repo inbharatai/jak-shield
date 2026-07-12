@@ -26,6 +26,6 @@
   "devDependencies": {
     "vitest": "^3.2.6",
     "typescript": "^5.7.3",
-    "fastify": "^5.2.1"
+    "fastify": "^5.10.0"
   }
 }
