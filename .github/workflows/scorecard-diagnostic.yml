@@ -71,10 +71,20 @@ jobs:
             (.repo.name == "github.com/inbharatai/jak-shield") and
             (.checks | type == "array")
           ' public-scorecard-result.json >/dev/null
+
+          score=$(jq -r '.score' public-scorecard-result.json)
+          if awk "BEGIN { exit !($score >= 8.0) }"; then
+            target_status='reached'
+          else
+            target_status='not reached'
+            echo "::warning::Published OpenSSF Scorecard target is not reached: current=$score target=8.0"
+          fi
+
           {
             echo '### Published OpenSSF Scorecard'
             echo
-            echo "Overall score: $(jq -r '.score' public-scorecard-result.json)"
+            echo "Overall score: $score"
+            echo "Target 8.0 status: $target_status"
             echo
             echo '| Check | Score |'
             echo '|---|---:|'
