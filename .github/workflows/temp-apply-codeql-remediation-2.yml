@@ -5,10 +5,10 @@ on:
     types: [opened, synchronize, reopened]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  diagnose:
+  apply:
     if: github.event.pull_request.head.ref == 'fix/codeql-high-remediation-2' && github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -17,13 +17,14 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: fix/codeql-high-remediation-2
-          persist-credentials: false
+          persist-credentials: true
           fetch-depth: 1
           show-progress: false
 
-      - name: Patch script and capture diagnostics
+      - name: Apply verified source fixes
         shell: bash
         run: |
+          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           path = Path('scripts/apply-codeql-remediation-2.py')
@@ -41,15 +42,18 @@ jobs:
               raise SystemExit('expected structural replacement call not found')
           path.write_text(text.replace(old, new, 1), encoding='utf-8')
           PY
-          set +e
-          python3 scripts/apply-codeql-remediation-2.py > remediation-diagnostic.log 2>&1
-          status=$?
-          printf 'exit_status=%s\n' "$status" >> remediation-diagnostic.log
-          exit 0
+          python3 scripts/apply-codeql-remediation-2.py
+          git restore --source=HEAD --worktree --staged .github/workflows/jak-shield-pr-review.yml
+          git restore --source=HEAD --worktree --staged .github/workflows/temp-codeql-remediation-2.yml
+          git restore --source=HEAD --worktree --staged scripts/apply-codeql-remediation-2.py
 
-      - name: Upload diagnostic
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
-        with:
-          name: remediation-diagnostic
-          path: remediation-diagnostic.log
-          retention-days: 1
+      - name: Commit source fixes to remediation branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --check
+          git commit -m "security: remediate remaining high CodeQL findings"
+          git push origin HEAD:fix/codeql-high-remediation-2
