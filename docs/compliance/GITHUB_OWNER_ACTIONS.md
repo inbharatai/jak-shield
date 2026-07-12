@@ -2,6 +2,20 @@
 
 These settings cannot be completed by repository files alone. A repository administrator must verify them in GitHub after this pull request is merged.
 
+## GitHub Actions availability
+
+The pull-request workflows currently create jobs but fail before any workflow step starts, and GitHub is not generating job-step logs through the connected API. This pattern normally points to a repository/account-level Actions, runner, billing or action-policy restriction rather than a test failure inside JAK Shield.
+
+Open **Settings → Actions → General** and verify:
+
+- Actions are enabled for this repository.
+- The allowed-actions policy permits GitHub-owned actions and `ossf/scorecard-action`.
+- If the policy requires immutable commit SHAs, keep that requirement enabled; the new workflows are SHA-pinned.
+- Workflow permissions permit the minimum access declared by each workflow.
+- GitHub-hosted runners are allowed and there is no account billing, spending-limit or suspension warning.
+
+Then open one failed run and read the banner shown above the job. Resolve that repository/account-level message before treating the workflow YAML as defective.
+
 ## Security and analysis
 
 Open **Settings → Security and analysis** (or **Settings → Advanced Security**) and verify:
