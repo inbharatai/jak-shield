@@ -82,17 +82,20 @@ export function resetTokenConsumptionStore(): void {
   tokenConsumptionStore = new InMemoryTokenConsumptionStore();
 }
 
+function stripBase64Padding(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 61) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function b64url(buf: Buffer | string): string {
-  return (Buffer.isBuffer(buf) ? buf : Buffer.from(buf))
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  const encoded = (Buffer.isBuffer(buf) ? buf : Buffer.from(buf)).toString('base64');
+  return stripBase64Padding(encoded.replaceAll('+', '-').replaceAll('/', '_'));
 }
 
 function b64urlDecode(s: string): Buffer {
-  let pad = s.length % 4;
-  let str = s.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = s.length % 4;
+  let str = s.replaceAll('-', '+').replaceAll('_', '/');
   if (pad === 2) str += '==';
   else if (pad === 3) str += '=';
   else if (pad === 1) throw new Error('invalid base64url');

@@ -30,25 +30,99 @@ import type { PolicyRule } from './index.js';
  *      positives than the regex, never more.
  */
 const HARD_BLOCK_DDL: { match: (tokens: string[]) => boolean; reason: string }[] = [
-  // DROP <table|database|schema|user|role|index|view> ...
   { match: (t) => hasSeq(t, 'drop', 'table') || hasSeq(t, 'drop', 'database') || hasSeq(t, 'drop', 'schema') || hasSeq(t, 'drop', 'user') || hasSeq(t, 'drop', 'role') || hasSeq(t, 'drop', 'index') || hasSeq(t, 'drop', 'view'), reason: 'DROP statement' },
   { match: (t) => t.includes('truncate'), reason: 'TRUNCATE statement' },
-  // ALTER USER <name> ... PASSWORD / SUPERUSER
   { match: (t) => hasSeq(t, 'alter', 'user') && (t.includes('password') || t.includes('superuser')), reason: 'ALTER USER privilege change' },
   { match: (t) => hasSeq(t, 'grant', 'all') && (t.includes('privileges') || t.includes('*')), reason: 'GRANT ALL PRIVILEGES' },
   { match: (t) => hasSeq(t, 'revoke', 'all'), reason: 'REVOKE ALL' },
 ];
 
 const TARGET_FIELDS = ['sql', 'query', 'statement', 'q'];
+const MAX_SQL_SCAN_LENGTH = 1_000_000;
 
-/** Normalize SQL: strip comments + literals, lowercase. */
-function normalizeSql(sql: string): string {
-  return sql
-    .replace(/\/\*[\s\S]*?\*\//g, ' ') // block comments
-    .replace(/--[^\n]*\n?/g, ' ') // line comments
-    .replace(/'(?:''|[^'])*'/g, " ' ' ") // string literals
-    .replace(/"(?:[^"]|"")*"/g, ' " " ') // quoted identifiers
-    .toLowerCase();
+type ScanState = 'normal' | 'single-quote' | 'double-quote' | 'line-comment' | 'block-comment';
+
+/**
+ * Remove SQL comments and quoted content using a linear state machine. Unlike
+ * backtracking regular expressions, runtime is O(n) even for hostile inputs.
+ */
+function normalizeSql(input: string): string {
+  const sql = input.length > MAX_SQL_SCAN_LENGTH ? input.slice(0, MAX_SQL_SCAN_LENGTH) : input;
+  let state: ScanState = 'normal';
+  let out = '';
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i]!;
+    const next = sql[i + 1];
+
+    if (state === 'line-comment') {
+      if (ch === '\n' || ch === '\r') {
+        state = 'normal';
+        out += ' ';
+      }
+      continue;
+    }
+
+    if (state === 'block-comment') {
+      if (ch === '*' && next === '/') {
+        state = 'normal';
+        i++;
+        out += ' ';
+      }
+      continue;
+    }
+
+    if (state === 'single-quote') {
+      if (ch === "'" && next === "'") {
+        i++;
+        continue;
+      }
+      if (ch === "'") {
+        state = 'normal';
+        out += ' ';
+      }
+      continue;
+    }
+
+    if (state === 'double-quote') {
+      if (ch === '"' && next === '"') {
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        state = 'normal';
+        out += ' ';
+      }
+      continue;
+    }
+
+    if (ch === '-' && next === '-') {
+      state = 'line-comment';
+      i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      state = 'block-comment';
+      i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'") {
+      state = 'single-quote';
+      out += ' ';
+      continue;
+    }
+    if (ch === '"') {
+      state = 'double-quote';
+      out += ' ';
+      continue;
+    }
+
+    out += ch.toLowerCase();
+  }
+
+  return out;
 }
 
 function tokenize(sql: string): string[] {
@@ -86,7 +160,6 @@ export const dangerousSqlRule: PolicyRule = {
     const sql = extractSql(req);
     if (!sql) return null;
 
-    // Global DDL hard-block scan — catches injected `; DROP TABLE` anywhere.
     const allTokens = tokenize(sql);
     for (const { match, reason } of HARD_BLOCK_DDL) {
       if (match(allTokens)) {
@@ -99,7 +172,6 @@ export const dangerousSqlRule: PolicyRule = {
       }
     }
 
-    // Per-statement DML-without-WHERE check.
     for (const stmt of sql.split(';')) {
       const t = tokenize(stmt);
       if (t.length === 0) continue;

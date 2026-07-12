@@ -32,6 +32,16 @@ const GENERATED_OR_LOCK = [
   /(^|\/)node_modules\//i,
 ];
 
+function pathFromGitHeader(line: string): string | null {
+  const prefix = 'diff --git a/';
+  if (!line.startsWith(prefix)) return null;
+  const rest = line.slice(prefix.length);
+  const separator = rest.indexOf(' b/');
+  if (separator <= 0) return null;
+  const path = rest.slice(separator + 3);
+  return path || null;
+}
+
 /**
  * Parse a `git diff` (unified) blob into per-file added-text slices.
  * Accepts diffs with or without the `diff --git` header lines.
@@ -54,31 +64,33 @@ export function parsePullDiff(diff: string): ParsedDiffFile[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? '';
 
-    // New file header: "diff --git a/path b/path"
-    const gitHdr = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-    if (gitHdr) {
+    // Parse fixed diff prefixes with string operations. This avoids applying
+    // backtracking regular expressions to attacker-controlled PR diff text.
+    const gitPath = pathFromGitHeader(line);
+    if (gitPath) {
       pushCurrent();
-      current = { path: gitHdr[2]!, addedText: '', addedLineCount: 0, deletedLineCount: 0, isBinary: false };
+      current = { path: gitPath, addedText: '', addedLineCount: 0, deletedLineCount: 0, isBinary: false };
       inHunk = false;
       continue;
     }
-    // "+++ b/path" — also a reliable path source (and the only one for some diffs).
-    const plusHdr = /^\+\+\+ b\/(.+)$/.exec(line);
-    if (plusHdr) {
-      if (!current) current = { path: plusHdr[1]!, addedText: '', addedLineCount: 0, deletedLineCount: 0, isBinary: false };
-      else current.path = plusHdr[1]!;
+
+    if (line.startsWith('+++ b/')) {
+      const path = line.slice('+++ b/'.length);
+      if (!path) continue;
+      if (!current) current = { path, addedText: '', addedLineCount: 0, deletedLineCount: 0, isBinary: false };
+      else current.path = path;
       inHunk = false;
       continue;
     }
-    if (/^--- a\//.test(line) || /^--- \/dev\/null/.test(line)) {
+    if (line.startsWith('--- a/') || line === '--- /dev/null') {
       inHunk = false;
       continue;
     }
-    if (/^Binary files/.test(line) || /^GIT binary patch/.test(line)) {
+    if (line.startsWith('Binary files') || line === 'GIT binary patch') {
       if (current) current.isBinary = true;
       continue;
     }
-    if (/^@@/.test(line)) {
+    if (line.startsWith('@@')) {
       inHunk = true;
       continue;
     }
