@@ -76,7 +76,10 @@ export async function resolveAuth(req: FastifyRequest, reply: FastifyReply): Pro
     }
   }
 
-  // Local-mode fallback: if no DB and no auth presented, allow with default tenant.
+  // The local identity fallback is intentionally available only when startup
+  // has enabled SHIELD_AUTH_OPTIONAL=1. Deployment-profile validation rejects
+  // that setting outside desktop-local, so hosted and authenticated self-hosted
+  // deployments always fail closed here.
   if (process.env.SHIELD_AUTH_OPTIONAL === '1') {
     req.auth = {
       kind: 'session',
@@ -92,41 +95,14 @@ export async function resolveAuth(req: FastifyRequest, reply: FastifyReply): Pro
 }
 
 /**
- * Optional auth: resolve `req.auth` when a valid session/api-key is presented,
- * otherwise leave it unset and never 401. Used by read-only audit/approvals/risk
- * routes so a signed-in dashboard user is scoped to their own tenant while
- * unauthenticated callers (CLI, tests, MCP server, `SHIELD_AUTH_OPTIONAL` local
- * mode) keep the existing query/env/default-tenant fallback — no behavior change.
+ * Compatibility name for control routes that historically used permissive
+ * authentication. It now delegates to the same fail-closed resolver as every
+ * protected REST route. Desktop-local remains usable because its validated
+ * profile explicitly enables SHIELD_AUTH_OPTIONAL=1 and receives the local
+ * identity above; all other profiles require a valid session or API key.
  */
-export async function optionalAuth(req: FastifyRequest): Promise<void> {
-  const { sessionToken, apiKey } = extractToken(req);
-  if (sessionToken) {
-    const claims = verifySession(sessionToken);
-    if (claims) {
-      req.auth = {
-        kind: 'session',
-        userId: claims.sub,
-        email: claims.email,
-        tenantId: claims.tenantId,
-        role: claims.role,
-      };
-      return;
-    }
-  }
-  if (apiKey) {
-    const v = await validateApiKey(apiKey);
-    if (v.valid && v.tenantId) {
-      req.auth = {
-        kind: 'apiKey',
-        tenantId: v.tenantId,
-        role: v.role ?? UserRole.END_USER,
-        scopes: v.scopes,
-        apiKeyId: v.apiKeyId,
-      };
-    }
-  }
-  // No/invalid token → leave req.auth unset; the route falls back to its own
-  // query/env default. Never reject.
+export async function optionalAuth(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  return resolveAuth(req, reply);
 }
 
 export function requireScope(scope: ApiKeyScope) {
