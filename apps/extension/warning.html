@@ -10,9 +10,10 @@
     h1 { color: #c0392b; }
     .url { font-family: monospace; background: #f4f6f8; padding: 8px 10px; border-radius: 4px; word-break: break-all; }
     button { margin-top: 18px; padding: 10px 16px; font-size: 14px; border-radius: 4px; cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.55; }
     #proceed { background: #c0392b; color: #fff; border: 1px solid #c0392b; }
     #back { background: #fff; border: 1px solid #cbd2d9; margin-left: 8px; }
-    .muted { color: #7b8794; font-size: 12px; }
+    .muted { color: #7b8794; font-size: 12px; white-space: pre-line; }
   </style>
 </head>
 <body>
@@ -29,20 +30,46 @@
 
   <script type="module">
     const params = new URLSearchParams(location.search);
-    const url = params.get('url') ?? '';
-    document.getElementById('url').textContent = url;
-    const sig = await chrome.storage.session.get(`verdict:${url}`);
-    const rc = sig[`verdict:${url}`]?.riskCase;
-    if (rc) {
-      const list = [];
-      for (const f of rc.findings ?? []) for (const s of f.signals ?? []) list.push(`${s.source}: ${s.detail}`);
-      document.getElementById('signals').textContent = list.slice(0, 6).join('\n');
+    const rawUrl = params.get('url') ?? '';
+
+    function allowedNavigation(value) {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed : null;
+      } catch {
+        return null;
+      }
     }
-    document.getElementById('proceed').addEventListener('click', () => {
-      // User-overrode the block: navigate to the URL and clear the cached block.
-      chrome.storage.session.remove(`verdict:${url}`);
-      location.href = url;
-    });
+
+    const safeUrl = allowedNavigation(rawUrl);
+    const urlElement = document.getElementById('url');
+    const proceedButton = document.getElementById('proceed');
+    urlElement.textContent = safeUrl?.href ?? '[invalid or unsupported URL]';
+    proceedButton.disabled = !safeUrl;
+
+    if (safeUrl) {
+      const cacheKey = `verdict:${safeUrl.href}`;
+      const sig = await chrome.storage.session.get(cacheKey);
+      const rc = sig[cacheKey]?.riskCase;
+      if (rc) {
+        const list = [];
+        for (const f of rc.findings ?? []) {
+          for (const s of f.signals ?? []) list.push(`${s.source}: ${s.detail}`);
+        }
+        document.getElementById('signals').textContent = list.slice(0, 6).join('\n');
+      }
+
+      proceedButton.addEventListener('click', async () => {
+        // Navigate through the extension tabs API after strict scheme validation.
+        // Never assign untrusted query-string data to a DOM navigation sink.
+        await chrome.storage.session.remove(cacheKey);
+        const tab = await chrome.tabs.getCurrent();
+        if (tab?.id !== undefined) {
+          await chrome.tabs.update(tab.id, { url: safeUrl.href });
+        }
+      });
+    }
+
     document.getElementById('back').addEventListener('click', () => history.back());
   </script>
 </body>
