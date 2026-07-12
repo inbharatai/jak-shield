@@ -9,6 +9,10 @@
  * contract: both fields are present, correctly typed, and the levels match the
  * canonical SECURITY_LEVELS ordering.
  *
+ * The route exposes host paths and security posture, so it must reject
+ * unauthenticated hosted callers while preserving local desktop access through
+ * SHIELD_AUTH_OPTIONAL.
+ *
  * No mocks: real Fastify app + the real diagnosticsRoutes plugin + the real
  * risk-detectors security-level module, driven via inject() (full lifecycle,
  * no port).
@@ -21,15 +25,19 @@ import { __resetSecurityLevelForTests, __resetSettingsForTests } from '@jak-shie
 
 let app: FastifyInstance;
 
+async function createApp(): Promise<FastifyInstance> {
+  const instance = Fastify();
+  await instance.register(diagnosticsRoutes, { prefix: '/api' });
+  await instance.ready();
+  return instance;
+}
+
 beforeEach(async () => {
-  // Local auth mode so the (admin-only) route is reachable without a session.
   process.env.SHIELD_AUTH_OPTIONAL = '1';
   process.env.SHIELD_DEFAULT_USER_ROLE = 'TENANT_ADMIN';
   __resetSettingsForTests();
   __resetSecurityLevelForTests();
-  app = Fastify();
-  await app.register(diagnosticsRoutes, { prefix: '/api' });
-  await app.ready();
+  app = await createApp();
 });
 
 afterEach(async () => {
@@ -44,18 +52,25 @@ afterAll(() => {
 });
 
 describe('GET /api/diagnostics', () => {
-  test('reports the floodgate block with available_levels + recent_blocked_calls', async () => {
+  test('rejects unauthenticated callers when hosted auth is required', async () => {
+    await app.close();
+    delete process.env.SHIELD_AUTH_OPTIONAL;
+    app = await createApp();
+
+    const res = await app.inject({ method: 'GET', url: '/api/diagnostics' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: 'unauthorized' });
+  });
+
+  test('reports the floodgate block with available_levels + recent_blocked_calls in local mode', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/diagnostics' });
     expect(res.statusCode).toBe(200);
     const body = res.json();
 
-    // Engine secrets are configured in this process's env by the broader test
-    // harness; we only assert the structural contract here, not specific values.
     expect(body.app).toBeDefined();
     expect(body.app.version).toEqual(expect.any(String));
     expect(typeof body.uptime_ms).toBe('number');
 
-    // The floodgate block — the regression surface.
     expect(body.floodgate).toBeDefined();
     expect(body.floodgate.level).toBe('normal');
     expect(body.floodgate.locked).toBe(false);

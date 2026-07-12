@@ -5,6 +5,8 @@ import { arch, platform, release } from 'node:os';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { getFloodgateStatus, getRecentBlockedCalls, SECURITY_LEVELS } from '@jak-shield/risk-detectors';
+import { UserRole } from '@jak-shield/shared';
+import { resolveAuth, requireRoleAtLeast } from '../middleware/auth.js';
 import { readStatus, stdioEntryExists, defaultStdioPath } from '../lib/claude-desktop-config.js';
 
 /**
@@ -13,6 +15,10 @@ import { readStatus, stdioEntryExists, defaultStdioPath } from '../lib/claude-de
  * the desktop's gatherDiagnostics() for fields the API alone can authoritatively
  * report (engine state, claude-desktop detection, settings/data paths). Nothing
  * here reaches the cloud.
+ *
+ * This surface exposes host, path, configuration and security-posture metadata,
+ * so it is restricted to authenticated tenant administrators. Local desktop mode
+ * remains compatible through resolveAuth's SHIELD_AUTH_OPTIONAL identity.
  */
 const here = import.meta.url ?? (typeof __filename !== 'undefined' ? pathToFileURL(__filename).href : '');
 const API_VERSION = here ? (() => { try { return createRequire(here)('../package.json').version; } catch { return '0.0.0-dev'; } })() : '0.0.0-dev';
@@ -20,9 +26,10 @@ const API_VERSION = here ? (() => { try { return createRequire(here)('../package
 const startedAt = Date.now();
 
 export const diagnosticsRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/diagnostics', async () => {
-    // Local/desktop diagnostic snapshot — reads the base (local) tenant posture.
-    const tenantId = process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+  app.get('/diagnostics', {
+    preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)],
+  }, async (req) => {
+    const tenantId = req.auth!.tenantId;
     const fg = getFloodgateStatus(tenantId);
     const cd = readStatus();
     const dataDir = process.env.JAK_SHIELD_DATA_DIR ?? '';
