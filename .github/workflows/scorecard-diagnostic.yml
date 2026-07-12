@@ -41,6 +41,20 @@ jobs:
             'https://api.scorecard.dev/projects/github.com/inbharatai/jak-shield' \
             --output public-scorecard-result.json
 
+      - name: Fetch release-security inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-inventory
+          for id in 349446506 321651484 321216508; do
+            curl --fail --silent --show-error \
+              --retry 3 --retry-all-errors \
+              --proto '=https' --tlsv1.2 \
+              -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/inbharatai/jak-shield/releases/${id}" \
+              --output "release-inventory/${id}.json"
+          done
+
       - name: Validate and summarize public result
         shell: bash
         run: |
@@ -58,6 +72,14 @@ jobs:
             echo '| Check | Score |'
             echo '|---|---:|'
             jq -r '.checks | sort_by(.name)[] | "| \(.name) | \(.score) |"' public-scorecard-result.json
+            echo
+            echo '### Release signature inventory'
+            echo
+            echo '| Release | Assets | Signature/provenance assets |'
+            echo '|---|---:|---:|'
+            for file in release-inventory/*.json; do
+              jq -r '[.tag_name, (.assets | length), ([.assets[].name | select(test("\\.(minisig|asc|sig|sign|sigstore|sigstore\\.json|intoto\\.jsonl)$"))] | length)] | "| \(.[0]) | \(.[1]) | \(.[2]) |"' "$file"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload diagnostic results
@@ -67,4 +89,5 @@ jobs:
           path: |
             scorecard-results.json
             public-scorecard-result.json
+            release-inventory/*.json
           retention-days: 5
