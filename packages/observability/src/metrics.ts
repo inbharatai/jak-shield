@@ -32,10 +32,18 @@ const HISTOGRAMS = new Map<string, HistogramState>();
 
 const DEFAULT_BUCKETS_MS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
 
+/** Prometheus text format requires escaping backslash, quote, and line-feed. */
+function escapeLabelValue(value: string): string {
+  return value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('\n', '\\n')
+    .replaceAll('"', '\\"');
+}
+
 function labelKey(labels?: Labels): string {
   if (!labels) return '';
   const keys = Object.keys(labels).sort();
-  return keys.map((k) => `${k}="${labels[k]?.replace(/"/g, '\\"') ?? ''}"`).join(',');
+  return keys.map((k) => `${k}="${escapeLabelValue(labels[k] ?? '')}"`).join(',');
 }
 
 export function counter(name: string, help: string): {
