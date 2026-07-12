@@ -17,13 +17,21 @@ declare module 'fastify' {
 }
 
 const COOKIE_NAME = 'jak_shield_session';
+const MAX_AUTH_HEADER_LENGTH = 16_384;
+
+function extractBearer(header: string): string | null {
+  if (!header || header.length > MAX_AUTH_HEADER_LENGTH) return null;
+  const separator = header.indexOf(' ');
+  if (separator <= 0 || header.slice(0, separator).toLowerCase() !== 'bearer') return null;
+  const token = header.slice(separator + 1).trim();
+  return token || null;
+}
 
 function extractToken(req: FastifyRequest): { sessionToken?: string; apiKey?: string } {
   const authHeader = req.headers['authorization'];
   if (typeof authHeader === 'string') {
-    const m = /^Bearer\s+(.+)$/i.exec(authHeader);
-    if (m) {
-      const token = m[1]!;
+    const token = extractBearer(authHeader);
+    if (token) {
       if (token.startsWith('jks_')) return { apiKey: token };
       return { sessionToken: token };
     }
