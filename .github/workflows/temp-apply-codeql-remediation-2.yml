@@ -21,19 +21,10 @@ jobs:
           fetch-depth: 0
 
       - name: Apply deterministic source fixes
-        shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path('scripts/apply-codeql-remediation-2.py')
-          text = path.read_text(encoding='utf-8')
-          start = text.index('# 6) Tighten the disabled PR-review workflow')
-          end = text.index('# 7) Regression tests')
-          text = text[:start] + text[end:]
-          text = text.replace('(ROOT / ".github/workflows/temp-codeql-remediation-2.yml").unlink(missing_ok=True)\n', '')
-          path.write_text(text, encoding='utf-8')
-          PY
           python3 scripts/apply-codeql-remediation-2.py
+          git checkout HEAD -- .github/workflows/jak-shield-pr-review.yml
+          git checkout HEAD -- .github/workflows/temp-codeql-remediation-2.yml
 
       - name: Commit source fixes to remediation branch
         run: |
