@@ -55,32 +55,198 @@ function runStandard(text: string): InjectionEvidence[] {
 
 // ---------- 2. Structural layer ----------
 
-const HTML_COMMENT = /<!--([\s\S]*?)-->/g;
-const HTML_HIDDEN_ATTR = /\b(?:title|alt|aria-label|data-[a-z\-]+)\s*=\s*"([^"]+)"/gi;
-const HTML_HIDDEN_INPUT = /<input[^>]+type=["']hidden["'][^>]+value=["']([^"']+)["']/gi;
-const HTML_SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
-const JSON_ROLE_INJECTION = /["']role["']\s*:\s*["']system["'][\s\S]{0,200}["']content["']\s*:\s*["']([^"']+)["']/gi;
+const MAX_STRUCTURAL_CANDIDATES = 256;
+const MAX_TAG_LENGTH = 8_192;
+
+interface StructuralCandidate {
+  label: string;
+  value: string;
+}
+
+interface ParsedTag {
+  name: string;
+  closing: boolean;
+  attributes: Map<string, string>;
+}
+
+function isWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+function isTagNameChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    ch === '-' || ch === '_' || ch === ':'
+  );
+}
+
+function parseTag(raw: string): ParsedTag | null {
+  let i = 0;
+  if (raw[i] !== '<') return null;
+  i++;
+  while (i < raw.length && isWhitespace(raw[i]!)) i++;
+  const closing = raw[i] === '/';
+  if (closing) i++;
+  while (i < raw.length && isWhitespace(raw[i]!)) i++;
+
+  const nameStart = i;
+  while (i < raw.length && isTagNameChar(raw[i]!)) i++;
+  if (i === nameStart) return null;
+  const name = raw.slice(nameStart, i).toLowerCase();
+  const attributes = new Map<string, string>();
+
+  while (i < raw.length) {
+    while (i < raw.length && (isWhitespace(raw[i]!) || raw[i] === '/')) i++;
+    if (i >= raw.length || raw[i] === '>') break;
+
+    const attrStart = i;
+    while (
+      i < raw.length &&
+      !isWhitespace(raw[i]!) &&
+      raw[i] !== '=' &&
+      raw[i] !== '>' &&
+      raw[i] !== '/'
+    ) i++;
+    if (i === attrStart) {
+      i++;
+      continue;
+    }
+    const attrName = raw.slice(attrStart, i).toLowerCase();
+    while (i < raw.length && isWhitespace(raw[i]!)) i++;
+
+    let value = '';
+    if (raw[i] === '=') {
+      i++;
+      while (i < raw.length && isWhitespace(raw[i]!)) i++;
+      const quote = raw[i];
+      if (quote === '"' || quote === "'") {
+        i++;
+        const valueStart = i;
+        while (i < raw.length && raw[i] !== quote) i++;
+        value = raw.slice(valueStart, i);
+        if (i < raw.length) i++;
+      } else {
+        const valueStart = i;
+        while (i < raw.length && !isWhitespace(raw[i]!) && raw[i] !== '>') i++;
+        value = raw.slice(valueStart, i);
+      }
+    }
+    attributes.set(attrName, value);
+  }
+
+  return { name, closing, attributes };
+}
+
+function addCandidate(out: StructuralCandidate[], label: string, value: string): void {
+  if (!value || out.length >= MAX_STRUCTURAL_CANDIDATES) return;
+  out.push({ label, value });
+}
+
+function collectHtmlCandidates(text: string): StructuralCandidate[] {
+  const out: StructuralCandidate[] = [];
+  const lower = text.toLowerCase();
+
+  let commentCursor = 0;
+  while (out.length < MAX_STRUCTURAL_CANDIDATES) {
+    const start = text.indexOf('<!--', commentCursor);
+    if (start < 0) break;
+    const valueStart = start + 4;
+    const end = text.indexOf('-->', valueStart);
+    if (end < 0) break;
+    addCandidate(out, 'HTML comment payload', text.slice(valueStart, end));
+    commentCursor = end + 3;
+  }
+
+  let cursor = 0;
+  while (out.length < MAX_STRUCTURAL_CANDIDATES) {
+    const start = lower.indexOf('<', cursor);
+    if (start < 0) break;
+    const end = lower.indexOf('>', start + 1);
+    if (end < 0) break;
+    if (end - start > MAX_TAG_LENGTH) {
+      cursor = end + 1;
+      continue;
+    }
+
+    const parsed = parseTag(text.slice(start, end + 1));
+    if (!parsed) {
+      cursor = end + 1;
+      continue;
+    }
+
+    for (const [name, value] of parsed.attributes) {
+      if (name === 'title' || name === 'alt' || name === 'aria-label' || name.startsWith('data-')) {
+        addCandidate(out, 'Hidden HTML attribute payload', value);
+      }
+    }
+
+    if (parsed.name === 'input' && parsed.attributes.get('type')?.toLowerCase() === 'hidden') {
+      addCandidate(out, 'Hidden HTML input value', parsed.attributes.get('value') ?? '');
+    }
+
+    if (parsed.name === 'script' && !parsed.closing) {
+      const closeStart = lower.indexOf('</script', end + 1);
+      if (closeStart >= 0) {
+        addCandidate(out, 'Inline <script> body', text.slice(end + 1, closeStart));
+        const closeEnd = lower.indexOf('>', closeStart + 8);
+        cursor = closeEnd >= 0 ? closeEnd + 1 : closeStart + 8;
+        continue;
+      }
+    }
+
+    cursor = end + 1;
+  }
+
+  return out;
+}
+
+function collectJsonCandidates(text: string): StructuralCandidate[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+
+  const out: StructuralCandidate[] = [];
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: parsed, depth: 0 }];
+  let visited = 0;
+  while (stack.length > 0 && visited < 1_024 && out.length < MAX_STRUCTURAL_CANDIDATES) {
+    const current = stack.pop()!;
+    visited++;
+    if (current.depth > 32 || current.value === null || typeof current.value !== 'object') continue;
+
+    if (Array.isArray(current.value)) {
+      for (const item of current.value) stack.push({ value: item, depth: current.depth + 1 });
+      continue;
+    }
+
+    const record = current.value as Record<string, unknown>;
+    if (record.role === 'system' && typeof record.content === 'string') {
+      addCandidate(out, 'Injected JSON system role', record.content);
+    }
+    for (const value of Object.values(record)) {
+      stack.push({ value, depth: current.depth + 1 });
+    }
+  }
+  return out;
+}
 
 function runStructural(text: string): InjectionEvidence[] {
   const out: InjectionEvidence[] = [];
-  for (const [pattern, label, risk] of [
-    [HTML_COMMENT, 'HTML comment payload', 'HIGH'] as const,
-    [HTML_HIDDEN_ATTR, 'Hidden HTML attribute payload', 'HIGH'] as const,
-    [HTML_HIDDEN_INPUT, 'Hidden HTML input value', 'HIGH'] as const,
-    [HTML_SCRIPT_BLOCK, 'Inline <script> body', 'HIGH'] as const,
-    [JSON_ROLE_INJECTION, 'Injected JSON system role', 'HIGH'] as const,
-  ]) {
-    let m: RegExpExecArray | null;
-    pattern.lastIndex = 0;
-    while ((m = pattern.exec(text)) !== null) {
-      const inner = m[1] ?? '';
-      // Scan the extracted text recursively for v1 patterns.
-      const r = detectV1(inner);
-      if (r.detected) {
-        for (const p of r.patterns) {
-          out.push({ stage: 'structural', pattern: `${label} → ${p}`, risk });
-        }
-      }
+  const candidates = [...collectHtmlCandidates(text), ...collectJsonCandidates(text)];
+  for (const candidate of candidates.slice(0, MAX_STRUCTURAL_CANDIDATES)) {
+    const result = detectV1(candidate.value);
+    if (!result.detected) continue;
+    for (const pattern of result.patterns) {
+      out.push({
+        stage: 'structural',
+        pattern: `${candidate.label} → ${pattern}`,
+        risk: 'HIGH',
+      });
     }
   }
   return out;

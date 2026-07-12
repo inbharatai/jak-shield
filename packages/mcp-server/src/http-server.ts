@@ -191,6 +191,16 @@ function isJsonContentType(header: string | undefined): boolean {
   return /^application\/json\s*(;|$)/i.test(header.trim());
 }
 
+const MAX_AUTH_HEADER_LENGTH = 16_384;
+
+function extractBearerToken(header: string): string | null {
+  if (!header || header.length > MAX_AUTH_HEADER_LENGTH) return null;
+  const separator = header.indexOf(' ');
+  if (separator <= 0 || header.slice(0, separator).toLowerCase() !== 'bearer') return null;
+  const token = header.slice(separator + 1).trim();
+  return token || null;
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   if (res.headersSent) return;
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -281,8 +291,8 @@ export async function createMcpHttpServer(cfg: McpHttpConfig): Promise<Server> {
     if (cfg.requireAuth) {
       const authHeader = req.headers['authorization'];
       const apiKey =
-        (typeof authHeader === 'string' && /^Bearer\s+(.+)$/i.exec(authHeader)?.[1]) ||
-        (typeof req.headers['x-api-key'] === 'string' ? (req.headers['x-api-key'] as string) : null);
+        (typeof authHeader === 'string' ? extractBearerToken(authHeader) : null) ??
+        (typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'] : null);
       if (!apiKey) {
         sendJson(res, 401, { error: 'unauthorized', hint: 'Pass Authorization: Bearer jks_...' });
         return;
