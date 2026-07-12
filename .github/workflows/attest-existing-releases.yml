@@ -1,0 +1,92 @@
+name: Attest existing release artifacts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/attest-existing-releases.yml'
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  attest-release:
+    name: Attest ${{ matrix.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: v0.1.0
+            asset: jak-shield-0.1.0.mcpb
+          - tag: v0.3.0
+            asset: jak-shield-0.3.0.mcpb
+          - tag: v0.5.0
+            asset: jak-shield-0.5.0.mcpb
+
+    steps:
+      - name: Download published release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ matrix.tag }}
+          RELEASE_ASSET: ${{ matrix.asset }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "$RELEASE_ASSET" \
+            --dir release-assets
+          test -s "release-assets/$RELEASE_ASSET"
+          sha256sum "release-assets/$RELEASE_ASSET"
+
+      - name: Write transparent post-release verification predicate
+        env:
+          RELEASE_TAG: ${{ matrix.tag }}
+          RELEASE_ASSET: ${{ matrix.asset }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg tag "$RELEASE_TAG" \
+            --arg asset "$RELEASE_ASSET" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg source "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$RELEASE_ASSET" \
+            '{
+              releaseTag: $tag,
+              artifactName: $asset,
+              repository: $repository,
+              retrievalSource: $source,
+              assertion: "Post-release integrity attestation of the exact artifact already published on GitHub Releases. This does not claim that the original historical build was produced by this workflow."
+            }' > release-verification-predicate.json
+
+      - name: Sign artifact verification attestation with Sigstore
+        id: attest
+        uses: actions/attest@a1948c3f048ba23858d222213b7c278aabede763 # v4
+        with:
+          subject-path: release-assets/${{ matrix.asset }}
+          predicate-type: https://inbharat.ai/attestations/post-release-integrity/v1
+          predicate-path: release-verification-predicate.json
+
+      - name: Attach Sigstore bundle to the matching release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ matrix.tag }}
+          RELEASE_ASSET: ${{ matrix.asset }}
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          signature="release-assets/${RELEASE_ASSET}.sigstore.json"
+          cp "$BUNDLE_PATH" "$signature"
+          jq -e . "$signature" >/dev/null
+          gh release upload "$RELEASE_TAG" "$signature" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
