@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Run OpenSSF Scorecard diagnostic
-        uses: ossf/scorecard-action@f49aabe0b5af0936a0987cfb85d86b75731b0186 # v2.4.1
+        uses: ossf/scorecard-action@4eaacf0543bb3f2c246792bd56e8cdeffafb205a # v2.4.3
         with:
           results_file: scorecard-results.json
           results_format: json
@@ -41,6 +41,58 @@ jobs:
             'https://api.scorecard.dev/projects/github.com/inbharatai/jak-shield' \
             --output public-scorecard-result.json
 
+      - name: Fetch release-security inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-inventory
+          for id in 349446506 321651484 321216508; do
+            curl --fail --silent --show-error \
+              --retry 3 --retry-all-errors \
+              --proto '=https' --tlsv1.2 \
+              -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/inbharatai/jak-shield/releases/${id}" \
+              --output "release-inventory/${id}.json"
+          done
+
+      - name: Validate and summarize public result
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '
+            (.score | type == "number") and
+            (.repo.name == "github.com/inbharatai/jak-shield") and
+            (.checks | type == "array")
+          ' public-scorecard-result.json >/dev/null
+          {
+            echo '### Published OpenSSF Scorecard'
+            echo
+            echo "Overall score: $(jq -r '.score' public-scorecard-result.json)"
+            echo
+            echo '| Check | Score |'
+            echo '|---|---:|'
+            jq -r '.checks | sort_by(.name)[] | "| \(.name) | \(.score) |"' public-scorecard-result.json
+            echo
+            echo '### Release signature inventory'
+            echo
+            echo '| Release | Assets | Signature/provenance assets |'
+            echo '|---|---:|---:|'
+            for file in release-inventory/*.json; do
+              jq -r '[.tag_name, (.assets | length), ([.assets[].name | select(test("\\.(minisig|asc|sig|sign|sigstore|sigstore\\.json|intoto\\.jsonl)$"))] | length)] | "| \(.[0]) | \(.[1]) | \(.[2]) |"' "$file"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          missing=0
+          for file in release-inventory/*.json; do
+            count=$(jq '[.assets[].name | select(test("\\.(minisig|asc|sig|sign|sigstore|sigstore\\.json|intoto\\.jsonl)$"))] | length' "$file")
+            if [ "$count" -eq 0 ]; then
+              tag=$(jq -r '.tag_name' "$file")
+              echo "::warning::Release $tag has no signature or provenance asset yet"
+              missing=$((missing + 1))
+            fi
+          done
+          echo "Unsigned release count: $missing" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload diagnostic results
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
@@ -48,4 +100,5 @@ jobs:
           path: |
             scorecard-results.json
             public-scorecard-result.json
+            release-inventory/*.json
           retention-days: 5

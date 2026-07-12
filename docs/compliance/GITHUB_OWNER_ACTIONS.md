@@ -1,84 +1,118 @@
 # GitHub owner actions required
 
-These settings cannot be completed by repository files alone. A repository administrator must verify them in GitHub after this pull request is merged.
+These settings and portal actions cannot be completed by repository files alone. A repository administrator must perform and verify them in GitHub.
 
-## GitHub Actions availability
+## Verified repository baseline
 
-The pull-request workflows currently create jobs but fail before any workflow step starts, and GitHub is not generating job-step logs through the connected API. This pattern normally points to a repository/account-level Actions, runner, billing or action-policy restriction rather than a test failure inside JAK Shield.
+The repository now has successful CI, CodeQL, Dependency Review and OpenSSF Scorecard runs. The published Scorecard API reported **6.5** on 2026-07-12 after the code-side hardening work. At that scan:
 
-Open **Settings → Actions → General** and verify:
+- Pinned-Dependencies: **10**
+- Fuzzing: **10**
+- Vulnerabilities: **10**
+- Token-Permissions: **10**
+- Dangerous-Workflow: **10**
+- Security-Policy: **10**
+- CI-Tests: **10**
+- SAST: **9** and expected to reach 10 after recent commits are included
+- Branch-Protection: **0**
+- CII-Best-Practices: **0**
+- Code-Review: **0**
+- Maintained: **0** because the repository is younger than 90 days
 
-- Actions are enabled for this repository.
-- The allowed-actions policy permits GitHub-owned actions and `ossf/scorecard-action`.
-- If the policy requires immutable commit SHAs, keep that requirement enabled; the new workflows are SHA-pinned.
-- Workflow permissions permit the minimum access declared by each workflow.
-- GitHub-hosted runners are allowed and there is no account billing, spending-limit or suspension warning.
-
-Then open one failed run and read the banner shown above the job. Resolve that repository/account-level message before treating the workflow YAML as defective.
+The three existing release artifacts now also have transparent Sigstore bundles attached. A new Scorecard publication is required before the Signed-Releases check reflects them.
 
 ## Security and analysis
 
-Open **Settings → Security and analysis** (or **Settings → Advanced Security**) and verify:
+Open **Settings → Security and analysis** or **Settings → Advanced Security** and verify:
 
 - Private vulnerability reporting: **Enabled**
 - Dependency graph: **Enabled**
-- Automatic dependency submission: **Enabled**, where GitHub supports the repository ecosystem
+- Automatic dependency submission: **Enabled**, where supported
 - Dependabot alerts: **Enabled**
 - Dependabot security updates: **Enabled**
 - Dependabot malware alerts: **Enabled**
 - Secret scanning: **Enabled**
 - Push protection: **Enabled**
-- CodeQL: use the workflow added in `.github/workflows/codeql.yml`; do not enable a duplicate default setup if GitHub warns that advanced setup already exists
+- CodeQL remains on the advanced workflow in `.github/workflows/codeql.yml`; do not enable a duplicate default setup
 
-## Ruleset for `main`
+## Trusted reviewers first
 
-Open **Settings → Rules → Rulesets → New branch ruleset**.
+Before enforcing review requirements, add at least **two independent trusted maintainers** with repository access. The repository owner cannot approve their own pull requests, and bot or AI reviews do not count as human review in OpenSSF Scorecard.
 
-Recommended initial configuration:
+Do not create alternate accounts or nominal reviewers solely to satisfy the score. Reviewers must be real maintainers capable of understanding and challenging security-sensitive changes.
+
+## Full `main` ruleset
+
+Open **Settings → Rules → Rulesets → New branch ruleset** and use:
 
 - Name: `Protect main`
 - Enforcement: **Active**
-- Target: default branch (`main`)
-- Restrict deletions
-- Block force pushes
-- Require a pull request before merging
-- Require conversation resolution before merging
-- Require status checks to pass
-- Require branches to be up to date before merging
-- Require code scanning results from CodeQL at **High or higher**
+- Target: default branch `main`
+- Bypass list: **none**
+- Restrict deletions: **Enabled**
+- Block force pushes: **Enabled**
+- Require a pull request before merging: **Enabled**
+- Required approvals: **2**
+- Dismiss stale approvals when new commits are pushed: **Enabled**
+- Require approval of the most recent reviewable push: **Enabled**
+- Require review from Code Owners: **Enabled**
+- Require conversation resolution: **Enabled**
+- Require status checks to pass: **Enabled**
+- Require branches to be up to date before merging: **Enabled**
+- Require code scanning results: CodeQL findings at **High or higher** must block merging
+- Apply enforcement to administrators: **Enabled**; do not add an administrator bypass
 
-After the new workflows have run successfully, select the exact check names shown by GitHub. Expected checks include CI, CodeQL, dependency review and OpenSSF Scorecard, but names must be selected from real completed runs rather than guessed.
+Select status checks only from completed runs shown by GitHub. The current required checks should correspond to:
 
-## Review requirement
+- CI — `build-test-bench`
+- CodeQL — `Analyze JavaScript and TypeScript`
+- Dependency review — `Review dependency changes`
 
-Do not require an external approval until a second trusted maintainer has repository access; otherwise the sole maintainer can be locked out. Once another qualified maintainer exists, require at least one approval for security-sensitive changes and stop merging meaningful changes directly to `main`.
+Do not guess check names and do not require the scheduled/push-only Scorecard job as a pull-request check.
+
+This configuration targets the complete OpenSSF Branch-Protection score. A weaker ruleset may improve the score but is not enough for the verified target of 8.0.
 
 ## OpenSSF publication
 
-The Scorecard workflow publishes only from the default branch. After merge, open **Actions → Scorecard supply-chain security**, run it manually once, and confirm that:
+The Scorecard workflow publishes from the default branch. After repository settings or release assets change:
 
-- the workflow succeeds;
-- `results.sarif` appears as an artifact;
-- findings appear under **Security → Code scanning**; and
-- the public Scorecard API displays the repository result.
+1. Open **Actions → Scorecard supply-chain security**.
+2. Select **Run workflow** on `main`.
+3. Confirm the workflow succeeds and uploads `openssf-scorecard-sarif`.
+4. Confirm updated findings under **Security → Code scanning**.
+5. Verify the public API and README badge, not a local pull-request diagnostic score.
 
-The README badge can then be added using:
+The README badge is already installed:
 
 ```markdown
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/inbharatai/jak-shield/badge)](https://scorecard.dev/viewer/?uri=github.com/inbharatai/jak-shield)
 ```
 
-## OpenSSF Best Practices application
+## OpenSSF Best Practices Passing application
 
-After the repository settings and workflows are verified:
+This step requires interactive GitHub OAuth and project-owner declarations:
 
 1. Sign in to the OpenSSF Best Practices portal with GitHub.
-2. Create an entry for `inbharatai/jak-shield`.
-3. Answer only criteria supported by repository evidence.
-4. Link answers to files, workflow runs, issues or release records.
-5. Use `N/A` only where the criterion genuinely does not apply.
-6. Do not claim the Passing badge until the portal awards it.
+2. Create the project using the repository URL for `inbharatai/jak-shield`.
+3. Complete the **Passing** questionnaire.
+4. Answer `Yes` only where durable evidence exists.
+5. Link each answer to repository files, successful workflow runs, issues, pull requests or release records.
+6. Use `N/A` only when the criterion genuinely does not apply.
+7. Submit only when the Passing percentage reaches 100%.
+
+The application is worth 5 points in the OpenSSF Scorecard after the portal awards Passing. Creating a README badge manually does not count.
+
+## Honest target path
+
+The remaining practical path to a verified score of at least 8 is:
+
+- Signed-Releases reflects the attached Sigstore bundles;
+- SAST reaches full recent-commit coverage;
+- full branch protection is enabled with genuine independent reviewers; and
+- the OpenSSF Best Practices Passing application is awarded.
+
+Maintained cannot score until the repository is more than 90 days old. Code-Review improves only through real reviewed changes over time; it must not be manufactured.
 
 ## OWASP recognition
 
-Do not use OWASP branding or describe JAK Shield as an OWASP project until formal acceptance. Before applying, add independent project leadership, remove promotional or paid-tier language from community governance and security documentation, and complete the vendor-neutrality review described in `docs/owasp/OWASP_READINESS.md`.
+Do not use OWASP branding or describe JAK Shield as an OWASP project until formal acceptance. Before applying, add independent project leadership, remove promotional or paid-tier language from community governance and security documentation, and complete the vendor-neutrality review in `docs/owasp/OWASP_READINESS.md`.
