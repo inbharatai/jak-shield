@@ -21,9 +21,26 @@ jobs:
           fetch-depth: 1
           show-progress: false
 
-      - name: Run remediation script and capture output
+      - name: Patch script and capture diagnostics
         shell: bash
         run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('scripts/apply-codeql-remediation-2.py')
+          text = path.read_text(encoding='utf-8')
+          old = 'replace_once("packages/prompt-shield/src/injection-detector-v2.ts", old_structural, new_structural)'
+          new = '''structural_path = ROOT / "packages/prompt-shield/src/injection-detector-v2.ts"
+          structural_text = structural_path.read_text(encoding="utf-8")
+          structural_start = structural_text.index("// ---------- 2. Structural layer ----------")
+          structural_end = structural_text.index("// ---------- 3. Unicode normalization ----------")
+          structural_path.write_text(
+              structural_text[:structural_start] + new_structural + "\\n" + structural_text[structural_end:],
+              encoding="utf-8",
+          )'''
+          if old not in text:
+              raise SystemExit('expected structural replacement call not found')
+          path.write_text(text.replace(old, new, 1), encoding='utf-8')
+          PY
           set +e
           python3 scripts/apply-codeql-remediation-2.py > remediation-diagnostic.log 2>&1
           status=$?
