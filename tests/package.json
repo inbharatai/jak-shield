@@ -8,24 +8,25 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@jak-shield/shared": "workspace:*",
-    "@jak-shield/core": "workspace:*",
-    "@jak-shield/dlp": "workspace:*",
-    "@jak-shield/prompt-shield": "workspace:*",
-    "@jak-shield/policy-engine": "workspace:*",
-    "@jak-shield/risk-detectors": "workspace:*",
-    "@jak-shield/audit-log": "workspace:*",
+    "@jak-shield/api": "workspace:*",
     "@jak-shield/approval-gateway": "workspace:*",
+    "@jak-shield/audit-log": "workspace:*",
     "@jak-shield/auth": "workspace:*",
-    "@jak-shield/mcp-server": "workspace:*",
     "@jak-shield/connectors-bundle": "workspace:*",
     "@jak-shield/connectors-registry": "workspace:*",
+    "@jak-shield/core": "workspace:*",
+    "@jak-shield/dlp": "workspace:*",
+    "@jak-shield/mcp-server": "workspace:*",
     "@jak-shield/observability": "workspace:*",
-    "@jak-shield/api": "workspace:*"
+    "@jak-shield/policy-engine": "workspace:*",
+    "@jak-shield/prompt-shield": "workspace:*",
+    "@jak-shield/risk-detectors": "workspace:*",
+    "@jak-shield/shared": "workspace:*"
   },
   "devDependencies": {
-    "vitest": "^3.2.6",
+    "fast-check": "^4.9.0",
+    "fastify": "^5.2.1",
     "typescript": "^5.7.3",
-    "fastify": "^5.2.1"
+    "vitest": "^3.2.6"
   }
 }
