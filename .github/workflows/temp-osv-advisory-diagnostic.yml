@@ -1,0 +1,33 @@
+name: Temporary OSV advisory diagnostic
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/temp-osv-advisory-diagnostic.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch OSV advisory records
+        shell: bash
+        run: |
+          set -euo pipefail
+          for id in GHSA-4r6h-8v6p-xvw6 GHSA-5pgg-2g8v-p4x9; do
+            curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              --proto '=https' --tlsv1.2 \
+              "https://api.osv.dev/v1/vulns/${id}" \
+              --output "${id}.json"
+          done
+
+      - name: Upload advisory records
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: osv-advisory-records
+          path: GHSA-*.json
+          retention-days: 1
