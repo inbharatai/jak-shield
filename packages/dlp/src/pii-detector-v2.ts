@@ -382,34 +382,37 @@ export function detectPIIv2(text: string, field?: string): PIIScanResultV2 {
   return { findings, redacted, maxConfidence };
 }
 
+const FORBIDDEN_DEEP_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
 export function detectPIIDeep(
   obj: Record<string, unknown>,
 ): { findings: PIIFindingV2[]; redacted: Record<string, unknown> } {
-  const out: Record<string, unknown> = {};
+  const out = new Map<string, unknown>();
   const findings: PIIFindingV2[] = [];
   for (const [k, v] of Object.entries(obj)) {
+    if (FORBIDDEN_DEEP_KEYS.has(k)) continue;
     if (typeof v === 'string') {
       const r = detectPIIv2(v, k);
       findings.push(...r.findings);
-      out[k] = r.redacted;
+      out.set(k, r.redacted);
     } else if (v && typeof v === 'object' && !Array.isArray(v)) {
       const sub = detectPIIDeep(v as Record<string, unknown>);
       findings.push(...sub.findings);
-      out[k] = sub.redacted;
+      out.set(k, sub.redacted);
     } else if (Array.isArray(v)) {
-      out[k] = v.map((item) => {
+      out.set(k, v.map((item) => {
         if (typeof item === 'string') {
           const r = detectPIIv2(item, k);
           findings.push(...r.findings);
           return r.redacted;
         }
         return item;
-      });
+      }));
     } else {
-      out[k] = v;
+      out.set(k, v);
     }
   }
-  return { findings, redacted: out };
+  return { findings, redacted: Object.fromEntries(out) };
 }
 
 /**

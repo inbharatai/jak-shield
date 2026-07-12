@@ -129,6 +129,16 @@ function aggregateVerdict(cases: Array<{ path: string; riskCase: RiskCase }>): A
   return { action, topCase };
 }
 
+function escapeMarkdownCell(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('|', '&#124;')
+    .replaceAll('`', '&#96;')
+    .replaceAll('\r\n', '<br>')
+    .replaceAll('\n', '<br>')
+    .replaceAll('\r', '<br>');
+}
+
 function buildMarkdownComment(agg: Aggregate, cases: Array<{ path: string; riskCase: RiskCase }>): string {
   const emoji = agg.action === 'block' ? '🛑' : agg.action === 'requires_approval' ? '⚠️' : '✅';
   const lines: string[] = [];
@@ -154,7 +164,7 @@ function buildMarkdownComment(agg: Aggregate, cases: Array<{ path: string; riskC
   if (topSignals.length) {
     lines.push('**Top signals:**');
     for (const s of topSignals.slice(0, 10)) {
-      lines.push(`- \`${s.path}\` — **${s.source}** (w=${s.weight.toFixed(2)}): ${s.detail.replace(/\|/g, '\\|')}`);
+      lines.push(`- \`${s.path}\` — **${s.source}** (w=${s.weight.toFixed(2)}): ${escapeMarkdownCell(s.detail)}`);
     }
   }
   lines.push('');
