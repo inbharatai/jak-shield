@@ -1,0 +1,12 @@
+# OSV exceptions are narrow, evidence-backed, and time-limited.
+# Review before the expiry date or whenever the SheetJS source/version changes.
+
+[[IgnoredVulns]]
+id = "GHSA-4r6h-8v6p-xvw6"
+ignoreUntil = 2027-01-12
+reason = "JAK Shield does not use the vulnerable, abandoned npm release line. packages/risk-detectors pins the official SheetJS CDN tarball xlsx-0.20.3, newer than the advisory's fixed 0.19.3 release. OSV models the npm package as affected with no fixed event, so it cannot distinguish the patched official CDN build."
+
+[[IgnoredVulns]]
+id = "GHSA-5pgg-2g8v-p4x9"
+ignoreUntil = 2027-01-12
+reason = "JAK Shield does not use the vulnerable, abandoned npm release line. packages/risk-detectors pins the official SheetJS CDN tarball xlsx-0.20.3, newer than the advisory's fixed 0.20.2 release. OSV models the npm package as affected with no fixed event, so it cannot distinguish the patched official CDN build."
