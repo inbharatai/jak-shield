@@ -152,7 +152,7 @@ jobs:
             Write-Host "::error::No NSIS installer (.exe) was produced in $rel. The packaging step uploaded only staging files — this is NOT a successful build. Inspect the BUILD-REPORT.md and the jak-shield-package-logs artifact for the orchestrator output."
             exit 1
           }
-          foreach ($e in $exes) { Write-Host ("Installer: {0}  ({1:N0} bytes" -f $e.Name, $e.Length) }
+          foreach ($e in $exes) { Write-Host ("Installer: {0}  ({1:N0} bytes)" -f $e.Name, $e.Length) }
 
       - name: Generate checksums (SHA-256 of actual artifacts)
         shell: pwsh
