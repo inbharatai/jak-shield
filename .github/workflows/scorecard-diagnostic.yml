@@ -82,6 +82,17 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
+          missing=0
+          for file in release-inventory/*.json; do
+            count=$(jq '[.assets[].name | select(test("\\.(minisig|asc|sig|sign|sigstore|sigstore\\.json|intoto\\.jsonl)$"))] | length' "$file")
+            if [ "$count" -eq 0 ]; then
+              tag=$(jq -r '.tag_name' "$file")
+              echo "::warning::Release $tag has no signature or provenance asset yet"
+              missing=$((missing + 1))
+            fi
+          done
+          echo "Unsigned release count: $missing" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload diagnostic results
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
