@@ -2,13 +2,14 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
 import { createLogger } from '@jak-shield/shared';
 import { assertSigningSecretReady } from '@jak-shield/core';
 import { assertCapabilityPolicyReady, setTokenConsumptionStore } from '@jak-shield/policy-engine';
 import { registerAllConnectors } from '@jak-shield/connectors-bundle';
 import { getDurableSettingsStore, PrismaTokenConsumptionStore } from '@jak-shield/approval-gateway';
 import { setSettingsStore, loadSettings, hydrateTenantSecurityOverrides } from '@jak-shield/risk-detectors';
-import { httpRequestCounter } from '@jak-shield/observability';
+import { httpRequestCounter, rateLimitCounter } from '@jak-shield/observability';
 import { approvalsRoutes } from './routes/approvals.js';
 import { auditRoutes } from './routes/audit.js';
 import { policyRoutes } from './routes/policies.js';
@@ -90,6 +91,23 @@ async function main(): Promise<void> {
     credentials: true,
   });
 
+  // Recognized framework-level rate limiting for every API route. Health and
+  // metrics stay outside the limiter so local monitoring remains dependable.
+  // The stricter custom auth limiter below remains as a second layer against
+  // credential stuffing, while this plugin provides a uniform 60 req/min cap
+  // and standard rate-limit headers/429 responses across the full API surface.
+  await app.register(rateLimit, {
+    global: true,
+    hook: 'preHandler',
+    max: 60,
+    timeWindow: '1 minute',
+    allowList: (req) => !req.url.startsWith('/api/'),
+    keyGenerator: (req) => req.ip,
+    onExceeded: (req) => {
+      rateLimitCounter.inc({ route: req.url.startsWith('/api/auth/') ? 'auth' : 'api' });
+    },
+  });
+
   // Structured request log + per-request metric.
   app.addHook('onRequest', (req, _reply, done) => {
     (req as unknown as { __start: number }).__start = Date.now();
@@ -104,9 +122,11 @@ async function main(): Promise<void> {
     done();
   });
 
-  // Rate limiting on all /api/* routes (excludes /health, /metrics).
+  // Authentication receives an additional 10 req/min limiter. The global
+  // Fastify plugin above still covers these routes, while this tighter policy
+  // specifically slows password and session-token guessing.
   app.addHook('preHandler', async (req, reply) => {
-    if (!req.url?.startsWith('/api/')) return;
+    if (!req.url?.startsWith('/api/auth/')) return;
     await rateLimitMiddleware(req, reply);
   });
 
