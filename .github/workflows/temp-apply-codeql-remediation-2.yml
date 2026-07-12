@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   apply:
-    if: github.event.pull_request.head.ref == 'fix/codeql-high-remediation-2'
+    if: github.event.pull_request.head.ref == 'fix/codeql-high-remediation-2' && github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -21,13 +21,30 @@ jobs:
           fetch-depth: 0
 
       - name: Apply deterministic fixes
-        run: python3 scripts/apply-codeql-remediation-2.py
+        id: apply
+        shell: bash
+        run: |
+          set +e
+          python3 scripts/apply-codeql-remediation-2.py > /tmp/remediation.log 2>&1
+          status=$?
+          cat /tmp/remediation.log
+          if [ "$status" -ne 0 ]; then
+            git reset --hard HEAD
+            cp /tmp/remediation.log .remediation-error.log
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Commit and push remediation branch
+      - name: Commit result to remediation branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git diff --cached --check
-          git commit -m "security: remediate remaining high CodeQL findings"
+          if [ "${{ steps.apply.outputs.failed }}" = "true" ]; then
+            git commit -m "chore: capture remediation runner failure"
+          else
+            git commit -m "security: remediate remaining high CodeQL findings"
+          fi
           git push origin HEAD:fix/codeql-high-remediation-2
