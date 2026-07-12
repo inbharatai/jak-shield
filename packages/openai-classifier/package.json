@@ -20,7 +20,7 @@
     "@jak-shield/shared": "workspace:*",
     "@jak-shield/core": "workspace:*",
     "@jak-shield/dlp": "workspace:*",
-    "openai": "^4.76.3"
+    "openai": "^6.46.0"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
