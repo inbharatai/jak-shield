@@ -15,10 +15,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@jak-shield/shared": "workspace:*",
-    "@jak-shield/core": "workspace:*",
     "@jak-shield/connectors-registry": "workspace:*",
-    "pg": "^8.13.1"
+    "@jak-shield/core": "workspace:*",
+    "@jak-shield/shared": "workspace:*",
+    "pg": "^8.22.0"
   },
   "devDependencies": {
     "@types/pg": "^8.11.10",
