@@ -59,10 +59,17 @@ export async function requestWithPinnedAddress(
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`unsupported protocol: ${url.protocol}`);
   }
+  if (url.username || url.password) {
+    throw new Error('userinfo in outbound URLs is not allowed');
+  }
 
   const originalHostname = url.hostname.toLowerCase();
   const lookup = createPinnedLookup(originalHostname, pinnedIp);
   const requester = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  const headers = { ...(options.headers ?? {}) };
+  delete headers.host;
+  delete headers.Host;
+  headers.host = url.host;
 
   return await new Promise<Response>((resolve, reject) => {
     const req = requester({
@@ -71,24 +78,24 @@ export async function requestWithPinnedAddress(
       port: url.port || undefined,
       path: `${url.pathname}${url.search}`,
       method: options.method ?? 'GET',
-      headers: options.headers,
+      headers,
       lookup,
       ...(url.protocol === 'https:' ? { servername: originalHostname } : {}),
     }, (res) => {
-      const headers = new Headers();
+      const responseHeaders = new Headers();
       for (const [name, value] of Object.entries(res.headers)) {
         if (Array.isArray(value)) {
-          for (const item of value) headers.append(name, item);
+          for (const item of value) responseHeaders.append(name, item);
         } else if (value !== undefined) {
-          headers.set(name, String(value));
+          responseHeaders.set(name, String(value));
         }
       }
 
       const body = Readable.toWeb(res) as ReadableStream<Uint8Array>;
       resolve(new Response(body, {
-        status: res.statusCode ?? 0,
+        status: res.statusCode ?? 502,
         statusText: res.statusMessage ?? '',
-        headers,
+        headers: responseHeaders,
       }));
     });
 
