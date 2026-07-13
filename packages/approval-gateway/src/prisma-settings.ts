@@ -15,6 +15,7 @@
  */
 import { PrismaClient } from '@prisma/client';
 import type { SettingsStore, RiskCaseReview, Watchlists, PolicyMode, Sector, SecurityLevel, TenantSecurityState } from '@jak-shield/risk-detectors';
+import { SECURITY_LEVELS } from '@jak-shield/risk-detectors';
 import { getPrisma } from './client.js';
 import { createLogger } from '@jak-shield/shared';
 
@@ -104,7 +105,14 @@ export class PrismaSettingsStore implements SettingsStore {
 
   async loadSecurityLevel(tid?: string): Promise<SecurityLevel> {
     const row = await this.prisma.securityLevelSetting.findUnique({ where: { tenantId: tenantId(tid) } });
-    return (row?.level as SecurityLevel) ?? 'normal';
+    if (!row?.level) return 'normal'; // fresh install / never set → safe default (NOT fail-closed)
+    // D3 fail-closed: a corrupt / future-version base level is NOT trusted
+    // as-is — an invalid level cast straight to `SecurityLevel` would break the
+    // decide() gate or fail open to permissive behavior. Lock the base to
+    // `floodgate` until an operator corrects the durable record. A missing row
+    // (above) still returns the fresh-install `normal` default so a brand-new
+    // tenant/install is never self-DoSed.
+    return (SECURITY_LEVELS as readonly string[]).includes(row.level) ? (row.level as SecurityLevel) : 'floodgate';
   }
 
   async saveSecurityLevel(level: SecurityLevel, tid?: string): Promise<void> {

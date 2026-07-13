@@ -71,7 +71,15 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
           message: 'A reason of at least 8 characters is required to enter or exit floodgate mode.',
         });
       }
-      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      try {
+      await flushSettings();
+    } catch (err) {
+      // D5 fail-closed: a security-state change that could not be durably
+      // flushed must NOT report success (the lockdown could silently revert on
+      // restart). Surface 500 so the operator retries / investigates the sink.
+      req.log.error({ err }, 'security-state durable flush failed (fail-closed)');
+      return reply.code(500).send({ error: 'persist_failed', message: 'Security state could not be durably persisted.' });
+    }
       try {
         await getAuditLogger().log({
           tenantId: ctx.tenantId,
@@ -99,7 +107,15 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
     if (!result) {
       return reply.code(400).send({ error: 'reason_required', message: 'A reason of at least 8 characters is required to close the floodgate.' });
     }
-    try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+    try {
+      await flushSettings();
+    } catch (err) {
+      // D5 fail-closed: a security-state change that could not be durably
+      // flushed must NOT report success (the lockdown could silently revert on
+      // restart). Surface 500 so the operator retries / investigates the sink.
+      req.log.error({ err }, 'security-state durable flush failed (fail-closed)');
+      return reply.code(500).send({ error: 'persist_failed', message: 'Security state could not be durably persisted.' });
+    }
     try {
       await getAuditLogger().log({
         tenantId: ctx.tenantId,
@@ -133,7 +149,15 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
       if (!result) {
         return reply.code(409).send({ error: 'not_locked', message: 'The floodgate is not currently closed — nothing to reopen.' });
       }
-      try { await flushSettings(); } catch { /* sink failures are logged in store.ts */ }
+      try {
+      await flushSettings();
+    } catch (err) {
+      // D5 fail-closed: a security-state change that could not be durably
+      // flushed must NOT report success (the lockdown could silently revert on
+      // restart). Surface 500 so the operator retries / investigates the sink.
+      req.log.error({ err }, 'security-state durable flush failed (fail-closed)');
+      return reply.code(500).send({ error: 'persist_failed', message: 'Security state could not be durably persisted.' });
+    }
       try {
         await getAuditLogger().log({
           tenantId: ctx.tenantId,
