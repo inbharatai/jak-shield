@@ -37,7 +37,13 @@ export interface ApprovalQueue {
   get(id: string): Promise<ApprovalRecord | null>;
   list(tenantId: string, status?: ApprovalStatus, limit?: number): Promise<ApprovalRecord[]>;
   decide(input: DecideApprovalInput): Promise<ApprovalRecord>;
-  expireStale(): Promise<number>;
+  /**
+   * Flip this tenant's past-due PENDING approvals to EXPIRED. Scoped to
+   * `tenantId` so a TENANT_ADMIN of one tenant cannot expire another tenant's
+   * stale pendings (cross-tenant write). The `/expire-stale` route passes the
+   * caller's resolved tenant; there is no global-sweep caller.
+   */
+  expireStale(tenantId: string): Promise<number>;
   /**
    * Atomically mark an APPROVED request as consumed by a successful execution,
    * enforcing single-use approval grants. The atomicity closes the TOCTOU gap

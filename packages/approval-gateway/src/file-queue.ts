@@ -155,12 +155,12 @@ export class JsonFileApprovalQueue implements ApprovalQueue {
     return updated;
   }
 
-  async expireStale(): Promise<number> {
+  async expireStale(tenantId: string): Promise<number> {
     const shape = await this.read();
     const now = Date.now();
     let count = 0;
     const records = shape.records.map((r) => {
-      if (r.status === ApprovalStatus.PENDING && r.expiresAt && new Date(r.expiresAt).getTime() < now) {
+      if (r.tenantId === tenantId && r.status === ApprovalStatus.PENDING && r.expiresAt && new Date(r.expiresAt).getTime() < now) {
         count++;
         return { ...r, status: ApprovalStatus.EXPIRED, decidedAt: new Date().toISOString() };
       }

@@ -66,9 +66,9 @@ export class PrismaApprovalQueue implements ApprovalQueue {
     return toRecord(updated);
   }
 
-  async expireStale(): Promise<number> {
+  async expireStale(tenantId: string): Promise<number> {
     const result = await this.prisma.approvalRequest.updateMany({
-      where: { status: ApprovalStatus.PENDING, expiresAt: { lt: new Date() } },
+      where: { tenantId, status: ApprovalStatus.PENDING, expiresAt: { lt: new Date() } },
       data: { status: ApprovalStatus.EXPIRED, decidedAt: new Date() },
     });
     return result.count;
