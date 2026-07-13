@@ -2,8 +2,9 @@ import type { FastifyPluginAsync } from 'fastify';
 import { ApprovalStatus, AuditAction, AuditSeverity, UserRole } from '@jak-shield/shared';
 import { getApprovalQueue } from '@jak-shield/approval-gateway';
 import { getAuditLogger } from '@jak-shield/audit-log';
-import { createApprovalGrantFromHash, type ApprovalGrant } from '@jak-shield/core';
+import { createApprovalGrantFromHash, hashArgs, type ApprovalGrant } from '@jak-shield/core';
 import { classifyToolRisk, classToRiskLevel } from '@jak-shield/policy-engine';
+import { scanAndRedactObject } from '@jak-shield/dlp';
 import { broadcastApprovalEvent } from './sse.js';
 import { resolveAuth, requireScope, requireRoleAtLeast } from '../middleware/auth.js';
 
@@ -42,24 +43,46 @@ export const approvalsRoutes: FastifyPluginAsync = async (app) => {
   // scrutiny an approval is lodged under), and `rule` is not caller-supplied.
   // `requestedByApiKeyId` is recorded so a later decider can be blocked from
   // approving their OWN request (separation of duties, enforced on decide).
-  app.post('/', { preHandler: resolveAuth }, async (req) => {
+  //
+  // Server-authoritative action binding (P0): the canonical action digest AND
+  // the reviewer-visible redacted summary are BOTH derived server-side from the
+  // caller's raw `args` — the engine path (evaluate.ts) already does this. The
+  // manual lodging route MUST NOT trust a client-supplied `argsHash` or
+  // `argsRedacted`: a caller could lodge a benign-looking summary alongside a
+  // digest of malicious args, deceive the human reviewer, then execute the
+  // malicious args (the signed grant verifies against the malicious digest).
+  // `args` is required so the server can bind summary + digest to one payload.
+  app.post('/', { preHandler: resolveAuth }, async (req, reply) => {
     const body = req.body as {
       toolName: string;
-      argsRedacted: Record<string, unknown>;
+      args?: Record<string, unknown>;
       reason: string;
       expiresInSeconds?: number;
-      argsHash?: string;
     };
+    if (!body.toolName || typeof body.toolName !== 'string') {
+      return reply.code(400).send({ error: 'invalid_tool_name' });
+    }
+    // `args` must be a plain JSON object. Anything else (array, string, null,
+    // omitted) is rejected so the server never silently binds an approval to
+    // an empty/ambiguous action.
+    if (!body.args || typeof body.args !== 'object' || Array.isArray(body.args)) {
+      return reply.code(400).send({ error: 'invalid_args', reason: 'args must be a plain JSON object' });
+    }
     const tenantId = req.auth!.tenantId;
     const risk = classToRiskLevel(classifyToolRisk(body.toolName));
+    // Derive BOTH the reviewer summary and the canonical digest from the SAME
+    // raw args, server-side. Any client-supplied `argsHash`/`argsRedacted` is
+    // ignored (they cannot influence what is approved).
+    const { redacted: argsRedacted } = scanAndRedactObject(body.args);
+    const argsHash = hashArgs(body.args);
     const created = await queue.create({
       tenantId,
       userId: req.auth!.userId,
       toolName: body.toolName,
-      argsRedacted: body.argsRedacted,
+      argsRedacted,
       reason: body.reason,
       risk,
-      ...(body.argsHash !== undefined ? { argsHash: body.argsHash } : {}),
+      argsHash,
       ...(body.expiresInSeconds !== undefined ? { expiresInSeconds: body.expiresInSeconds } : {}),
       ...(req.auth!.apiKeyId !== undefined ? { requestedByApiKeyId: req.auth!.apiKeyId } : {}),
     });
@@ -68,7 +91,7 @@ export const approvalsRoutes: FastifyPluginAsync = async (app) => {
       action: AuditAction.APPROVAL_REQUESTED,
       severity: AuditSeverity.WARN,
       resource: body.toolName,
-      details: { approvalId: created.id, source: 'api', decidedBy: req.auth!.userId, riskDerivedServerSide: true },
+      details: { approvalId: created.id, source: 'api', decidedBy: req.auth!.userId, riskDerivedServerSide: true, digestDerivedServerSide: true },
     });
     broadcastApprovalEvent({ type: 'created', approval: created });
     return created;

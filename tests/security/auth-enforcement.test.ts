@@ -15,7 +15,9 @@
  *         from the session; a caller cannot lodge/decide another tenant's
  *         approval (cross-tenant → 404); unauthenticated → 401.
  *  P0-3 — decide APPROVED mints a signed, single-use approval_grant bound to
- *         the approval's argsHash; legacy approvals without argsHash get none.
+ *         the server-derived argsHash; create requires `args` (the server
+ *         computes the digest + redacted summary itself, never trusting the
+ *         client — closes the manual-lodging review-deception P0).
  */
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest';
 import Fastify from 'fastify';
@@ -119,11 +121,10 @@ describe('P0-2 /api/approvals authenticated + tenant-scoped', () => {
       headers: { authorization: `Bearer ${session('tenant-a')}` },
       payload: {
         toolName: 'github.create_issue',
-        argsRedacted: { repo: 'octocat/Hello-World' },
+        args: { repo: 'octocat/Hello-World', title: 't', body: 'b' },
         reason: 'need approval',
         risk: 'HIGH',
         tenantId: 'tenant-evil', // must be ignored
-        argsHash: hashArgs({ repo: 'octocat/Hello-World', title: 't', body: 'b' }),
       },
     });
     expect(res.statusCode).toBe(200);
@@ -139,7 +140,7 @@ describe('P0-2 /api/approvals authenticated + tenant-scoped', () => {
       method: 'POST',
       url: '/api/approvals',
       headers: { authorization: `Bearer ${session('tenant-a')}` },
-      payload: { toolName: 'github.create_issue', argsRedacted: {}, reason: 'x', risk: 'HIGH', argsHash: hashArgs({ a: 1 }) },
+      payload: { toolName: 'github.create_issue', args: { a: 1 }, reason: 'x', risk: 'HIGH' },
     });
     const id = create.json().id;
     const res = await app.inject({
@@ -155,7 +156,7 @@ describe('P0-2 /api/approvals authenticated + tenant-scoped', () => {
       method: 'POST',
       url: '/api/approvals',
       headers: { authorization: `Bearer ${session('tenant-a')}` },
-      payload: { toolName: 'github.create_issue', argsRedacted: {}, reason: 'x', risk: 'HIGH', argsHash: hashArgs({ a: 1 }) },
+      payload: { toolName: 'github.create_issue', args: { a: 1 }, reason: 'x', risk: 'HIGH' },
     });
     const id = create.json().id;
     // tenant-b tries to approve tenant-a's request.
@@ -177,7 +178,7 @@ describe('P0-2 /api/approvals authenticated + tenant-scoped', () => {
       method: 'POST',
       url: '/api/approvals',
       headers: { authorization: `Bearer ${session('tenant-a')}` },
-      payload: { toolName: 'github.create_issue', argsRedacted: {}, reason: 'x', risk: 'HIGH', argsHash: hashArgs({ a: 1 }) },
+      payload: { toolName: 'github.create_issue', args: { a: 1 }, reason: 'x', risk: 'HIGH' },
     });
     const id = create.json().id;
     const res = await app.inject({
@@ -200,7 +201,7 @@ describe('P0-3 decide APPROVED mints a signed approval_grant', () => {
       method: 'POST',
       url: '/api/approvals',
       headers: { authorization: `Bearer ${session('tenant-a')}` },
-      payload: { toolName: 'github.create_issue', argsRedacted: {}, reason: 'x', risk: 'HIGH', argsHash },
+      payload: { toolName: 'github.create_issue', args: { repo: 'octocat/Hello-World', title: 't', body: 'b' }, reason: 'x', risk: 'HIGH' },
     });
     const id = create.json().id;
     const res = await app.inject({
@@ -223,23 +224,23 @@ describe('P0-3 decide APPROVED mints a signed approval_grant', () => {
     expect(g.nonce).toBeTruthy();
   });
 
-  test('APPROVED without argsHash (legacy) → no approval_grant in response', async () => {
-    const create = await app.inject({
+  test('create with missing args → 400 (server cannot bind an approval to no action)', async () => {
+    const res = await app.inject({
       method: 'POST',
       url: '/api/approvals',
       headers: { authorization: `Bearer ${session('tenant-a')}` },
-      payload: { toolName: 'github.create_issue', argsRedacted: {}, reason: 'x', risk: 'HIGH' },
+      payload: { toolName: 'github.create_issue', reason: 'x', risk: 'HIGH' },
     });
-    const id = create.json().id;
+    expect(res.statusCode).toBe(400);
+  });
+
+  test('create with non-object args (array) → 400', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: `/api/approvals/${id}/decide`,
+      url: '/api/approvals',
       headers: { authorization: `Bearer ${session('tenant-a')}` },
-      payload: { status: 'APPROVED' },
+      payload: { toolName: 'github.create_issue', args: ['not', 'an', 'object'], reason: 'x', risk: 'HIGH' },
     });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.status).toBe('APPROVED');
-    expect(body.approval_grant).toBeUndefined();
+    expect(res.statusCode).toBe(400);
   });
 });
