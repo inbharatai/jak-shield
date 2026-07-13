@@ -1,0 +1,88 @@
+name: Temporary HTTPS pin patch
+
+on:
+  push:
+    branches:
+      - security/https-pinned-dns
+    paths:
+      - .github/workflows/temp-https-pin-patch.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: security/https-pinned-dns
+          fetch-depth: 0
+      - name: Apply HTTPS connection-time DNS pin
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path('packages/core/src/network-policy.ts')
+          text = path.read_text()
+
+          text = text.replace(
+            "import { URL } from 'node:url';",
+            "import { URL } from 'node:url';\nimport { requestWithPinnedAddress } from './pinned-http.js';",
+            1,
+          )
+
+          text = text.replace(
+            "  /** The `Host` header to send (the original hostname) when the URL was\n   *  IP-pinned; undefined when no pinning happened. */\n  hostHeader?: string;",
+            "  /** The `Host` header to send (the original hostname) when the URL was\n   *  IP-pinned; undefined when no pinning happened. */\n  hostHeader?: string;\n  /** Already-validated address used by the connection-time DNS pin. */\n  pinnedIp?: string;",
+            1,
+          )
+
+          old_note = "export const HTTPS_TOCTOU_NOTE =\n  'HTTPS TOCTOU is a documented partial: the global fetch() exposes no per-request servername/SNI, so an HTTPS hostname cannot be IP-pinned without breaking certificate validation. Closing it needs an undici dispatcher with a custom connect (servername = original host, socket = validated IP). Plaintext HTTP is pinned.';"
+          new_note = "export const HTTPS_TOCTOU_NOTE =\n  'HTTPS hostname connections are pinned to the single validated address through a custom connection-time lookup while preserving the original hostname for SNI and certificate validation.';"
+          if old_note not in text:
+            raise SystemExit('HTTPS note anchor not found')
+          text = text.replace(old_note, new_note, 1)
+
+          old_https = "  if (u.protocol === 'https:') {\n    // Cannot pin SNI without an undici dispatcher — leave the hostname so TLS\n    // cert validation + SNI still work. The HTTPS TOCTOU remains (documented).\n    return { ok: true, fetchUrl: raw };\n  }"
+          new_https = "  if (u.protocol === 'https:') {\n    // Keep the original hostname in the URL for TLS SNI and certificate checks,\n    // but force connection-time resolution to the already validated address.\n    return { ok: true, fetchUrl: raw, pinnedIp: r.ip };\n  }"
+          if old_https not in text:
+            raise SystemExit('HTTPS prepare anchor not found')
+          text = text.replace(old_https, new_https, 1)
+
+          old_fetch = "        res = await fetch(target.fetchUrl, {\n          method: opts.method ?? 'GET',\n          headers,\n          body: opts.body,\n          redirect: 'manual',\n          signal: ctrl.signal,\n        });"
+          new_fetch = "        res = target.pinnedIp\n          ? await requestWithPinnedAddress(target.fetchUrl, target.pinnedIp, {\n              method: opts.method ?? 'GET',\n              headers,\n              body: opts.body,\n              signal: ctrl.signal,\n            })\n          : await fetch(target.fetchUrl, {\n              method: opts.method ?? 'GET',\n              headers,\n              body: opts.body,\n              redirect: 'manual',\n              signal: ctrl.signal,\n            });"
+          if old_fetch not in text:
+            raise SystemExit('fetch anchor not found')
+          text = text.replace(old_fetch, new_fetch, 1)
+
+          # Keep documentation honest.
+          text = text.replace(
+            "This closes the TOCTOU/\n *      DNS-rebinding gap for plaintext HTTP. HTTPS SNI pinning needs an undici\n *      dispatcher (the global `fetch` exposes no per-request `servername`), so\n *      HTTPS keeps the hostname and the HTTPS TOCTOU remains a documented\n *      partial — see HTTPS_TOCTOU_NOTE below.",
+            "This closes the TOCTOU/\n *      DNS-rebinding gap for HTTP. HTTPS uses a connection-time pinned lookup\n *      while keeping the original hostname for SNI and certificate validation.",
+            1,
+          )
+          text = text.replace(
+            "  /** The URL to actually `fetch` (IP-pinned for HTTP hostnames; unchanged for IP\n   *  literals and for HTTPS hostnames — see HTTPS_TOCTOU_NOTE). */",
+            "  /** The URL to request. HTTP hostnames are rewritten to an IP literal; HTTPS\n   *  retains the hostname while `pinnedIp` controls connection-time lookup. */",
+            1,
+          )
+          text = text.replace(
+            " * Validate + (for HTTP hostnames) IP-pin a fetch target. IP-literal targets and\n * HTTPS hostnames return `fetchUrl = raw` (HTTPS pinning is the documented\n * partial — see HTTPS_TOCTOU_NOTE). HTTP hostnames resolve once and return an\n * IP-literal `fetchUrl` + the original `Host` header.",
+            " * Validate and pin a fetch target. HTTP hostnames use an IP-literal URL plus\n * the original Host header. HTTPS retains the hostname for TLS identity while\n * the transport uses `pinnedIp` as its only connection-time lookup result.",
+            1,
+          )
+
+          path.write_text(text)
+          PY
+          rm .github/workflows/temp-https-pin-patch.yml
+      - name: Commit focused patch
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add packages/core/src/network-policy.ts packages/core/src/pinned-http.ts tests/security/https-pinned-dns.test.ts .github/workflows/temp-https-pin-patch.yml
+          git commit -m 'Security: pin HTTPS connections to validated DNS addresses'
+          git push origin HEAD:security/https-pinned-dns
