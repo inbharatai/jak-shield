@@ -1,25 +1,25 @@
 name: Temporary IPv6 multicast patch
 
 on:
-  push:
+  pull_request:
     branches:
-      - security/block-ipv6-multicast-ssrf
+      - main
     paths:
       - .github/workflows/temp-ipv6-multicast-patch.yml
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   patch:
+    if: github.head_ref == 'security/block-ipv6-multicast-ssrf' || github.ref_name == 'security/block-ipv6-multicast-ssrf'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: security/block-ipv6-multicast-ssrf
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: '22'
+          fetch-depth: 0
       - name: Apply focused IPv6 multicast fix and tests
         shell: bash
         run: |
@@ -29,32 +29,21 @@ jobs:
           source = Path('packages/core/src/network-policy.ts')
           text = source.read_text()
 
-          fallback_old = """    if (a.startsWith('fc') || a.startsWith('fd')) return 'private';
-              if (a.startsWith('fe8') || a.startsWith('fe9') || a.startsWith('fea') || a.startsWith('feb')) return 'linkLocal';
-              return 'public';"""
-          fallback_new = """    if (a.startsWith('fc') || a.startsWith('fd')) return 'private';
-              if (a.startsWith('fe8') || a.startsWith('fe9') || a.startsWith('fea') || a.startsWith('feb')) return 'linkLocal';
-              if (a.startsWith('ff')) return 'reserved'; // IPv6 multicast ff00::/8
-              return 'public';"""
+          fallback_anchor = "    if (a.startsWith('fe8') || a.startsWith('fe9') || a.startsWith('fea') || a.startsWith('feb')) return 'linkLocal';\n    return 'public';"
+          fallback_replacement = "    if (a.startsWith('fe8') || a.startsWith('fe9') || a.startsWith('fea') || a.startsWith('feb')) return 'linkLocal';\n    if (a.startsWith('ff')) return 'reserved'; // IPv6 multicast ff00::/8\n    return 'public';"
 
-          expanded_old = """  // link-local fe80::/10
-            if (groups[0]!.startsWith('fe8') || groups[0]!.startsWith('fe9') || groups[0]!.startsWith('fea') || groups[0]!.startsWith('feb')) return 'linkLocal';
-            return 'public';"""
-          expanded_new = """  // link-local fe80::/10
-            if (groups[0]!.startsWith('fe8') || groups[0]!.startsWith('fe9') || groups[0]!.startsWith('fea') || groups[0]!.startsWith('feb')) return 'linkLocal';
-            // IPv6 multicast ff00::/8 is never a valid public unicast egress target.
-            if (groups[0]!.startsWith('ff')) return 'reserved';
-            return 'public';"""
+          expanded_anchor = "  // link-local fe80::/10\n  if (groups[0]!.startsWith('fe8') || groups[0]!.startsWith('fe9') || groups[0]!.startsWith('fea') || groups[0]!.startsWith('feb')) return 'linkLocal';\n  return 'public';"
+          expanded_replacement = "  // link-local fe80::/10\n  if (groups[0]!.startsWith('fe8') || groups[0]!.startsWith('fe9') || groups[0]!.startsWith('fea') || groups[0]!.startsWith('feb')) return 'linkLocal';\n  // IPv6 multicast ff00::/8 is never a valid public unicast egress target.\n  if (groups[0]!.startsWith('ff')) return 'reserved';\n  return 'public';"
 
-          if fallback_old not in text:
+          if fallback_anchor not in text:
               raise SystemExit('fallback classifyIPv6 anchor not found')
-          if expanded_old not in text:
+          if expanded_anchor not in text:
               raise SystemExit('expanded classifyIPv6 anchor not found')
 
-          source.write_text(text.replace(fallback_old, fallback_new).replace(expanded_old, expanded_new))
+          source.write_text(text.replace(fallback_anchor, fallback_replacement, 1).replace(expanded_anchor, expanded_replacement, 1))
 
           test = Path('tests/security/ipv6-multicast-ssrf.test.ts')
-          test.write_text("""import { describe, expect, it, vi, afterEach } from 'vitest';
+          test.write_text("""import { afterEach, describe, expect, it, vi } from 'vitest';
           import { classifyHost, fetchWithNetworkPolicy, validateUrl } from '@jak-shield/core';
 
           afterEach(() => vi.unstubAllGlobals());
