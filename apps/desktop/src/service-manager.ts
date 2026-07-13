@@ -132,6 +132,17 @@ export class ServiceManager extends EventEmitter {
       JAK_SHIELD_STDIO_PATH: stdio,
       JAK_SHIELD_SETTINGS_PATH: join(dir, 'settings.json'),
       SHIELD_DEFAULT_TENANT_ID: 'local',
+      // Review item H1 — DISABLE the shell connector on the desktop profile so
+      // an agent running on a user's machine cannot spawn processes at all.
+      // The shell connector's own doc claims the desktop profile sets this; the
+      // claim was not wired here, so the connector stayed enabled (default) on
+      // every desktop install. `shellEnabled()` reads it at execute time and
+      // normalizes casing/whitespace, so 'false' is honored reliably. Operators
+      // who run the bundled API on a server they control (not a user's laptop)
+      // and genuinely want shell.run can still override this by exporting
+      // SHIELD_SHELL_ENABLED=true in the parent shell before launch — but the
+      // safe default for a user's machine is OFF.
+      SHIELD_SHELL_ENABLED: 'false',
     };
   }
 
