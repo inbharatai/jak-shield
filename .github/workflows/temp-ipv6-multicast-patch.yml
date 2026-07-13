@@ -1,0 +1,102 @@
+name: Temporary IPv6 multicast patch
+
+on:
+  push:
+    branches:
+      - security/block-ipv6-multicast-ssrf
+    paths:
+      - .github/workflows/temp-ipv6-multicast-patch.yml
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: security/block-ipv6-multicast-ssrf
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+      - name: Apply focused IPv6 multicast fix and tests
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          source = Path('packages/core/src/network-policy.ts')
+          text = source.read_text()
+
+          fallback_old = """    if (a.startsWith('fc') || a.startsWith('fd')) return 'private';
+              if (a.startsWith('fe8') || a.startsWith('fe9') || a.startsWith('fea') || a.startsWith('feb')) return 'linkLocal';
+              return 'public';"""
+          fallback_new = """    if (a.startsWith('fc') || a.startsWith('fd')) return 'private';
+              if (a.startsWith('fe8') || a.startsWith('fe9') || a.startsWith('fea') || a.startsWith('feb')) return 'linkLocal';
+              if (a.startsWith('ff')) return 'reserved'; // IPv6 multicast ff00::/8
+              return 'public';"""
+
+          expanded_old = """  // link-local fe80::/10
+            if (groups[0]!.startsWith('fe8') || groups[0]!.startsWith('fe9') || groups[0]!.startsWith('fea') || groups[0]!.startsWith('feb')) return 'linkLocal';
+            return 'public';"""
+          expanded_new = """  // link-local fe80::/10
+            if (groups[0]!.startsWith('fe8') || groups[0]!.startsWith('fe9') || groups[0]!.startsWith('fea') || groups[0]!.startsWith('feb')) return 'linkLocal';
+            // IPv6 multicast ff00::/8 is never a valid public unicast egress target.
+            if (groups[0]!.startsWith('ff')) return 'reserved';
+            return 'public';"""
+
+          if fallback_old not in text:
+              raise SystemExit('fallback classifyIPv6 anchor not found')
+          if expanded_old not in text:
+              raise SystemExit('expanded classifyIPv6 anchor not found')
+
+          source.write_text(text.replace(fallback_old, fallback_new).replace(expanded_old, expanded_new))
+
+          test = Path('tests/security/ipv6-multicast-ssrf.test.ts')
+          test.write_text("""import { describe, expect, it, vi, afterEach } from 'vitest';
+          import { classifyHost, fetchWithNetworkPolicy, validateUrl } from '@jak-shield/core';
+
+          afterEach(() => vi.unstubAllGlobals());
+
+          describe('IPv6 multicast SSRF protection', () => {
+            it.each([
+              'ff01::1',
+              'ff02::1',
+              'ff05::2',
+              'ff0e::1',
+              'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+            ])('classifies %s as reserved', (address) => {
+              expect(classifyHost(address)).toBe('reserved');
+              expect(classifyHost(`[${address}]`)).toBe('reserved');
+            });
+
+            it('continues to allow a public IPv6 unicast literal', () => {
+              expect(classifyHost('2606:4700:4700::1111')).toBe('public');
+            });
+
+            it('rejects an IPv6 multicast URL before network access', async () => {
+              const fetchSpy = vi.fn();
+              vi.stubGlobal('fetch', fetchSpy);
+
+              const validation = await validateUrl('http://[ff02::1]/admin');
+              expect(validation.ok).toBe(false);
+              if (!validation.ok) expect(validation.reason).toContain('reserved/multicast');
+
+              const result = await fetchWithNetworkPolicy('http://[ff02::1]/admin');
+              expect(result.success).toBe(false);
+              expect(result.error).toContain('reserved/multicast');
+              expect(fetchSpy).not.toHaveBeenCalled();
+            });
+          });
+          """)
+          PY
+          rm .github/workflows/temp-ipv6-multicast-patch.yml
+      - name: Commit focused patch
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add packages/core/src/network-policy.ts tests/security/ipv6-multicast-ssrf.test.ts .github/workflows/temp-ipv6-multicast-patch.yml
+          git commit -m 'Security: block IPv6 multicast SSRF targets'
+          git push origin HEAD:security/block-ipv6-multicast-ssrf
