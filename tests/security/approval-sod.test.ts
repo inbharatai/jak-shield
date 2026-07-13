@@ -28,7 +28,6 @@ import { UserRole } from '@jak-shield/shared';
 import { approvalsRoutes } from '@jak-shield/api/dist/routes/approvals.js';
 import { signSession } from '@jak-shield/auth';
 import { setApprovalQueue, getApprovalQueue, InMemoryApprovalQueue } from '@jak-shield/approval-gateway';
-import { hashArgs } from '@jak-shield/core';
 
 const prevJwt = process.env.JAK_SHIELD_JWT_SECRET;
 const prevHmac = process.env.JAK_SHIELD_DECISION_HMAC;
@@ -55,7 +54,7 @@ async function create(tenantId: string, userId: string, role: UserRole = UserRol
     method: 'POST',
     url: '/api/approvals',
     headers: { authorization: `Bearer ${sessionAs(tenantId, userId, role)}` },
-    payload: { toolName: 'github.create_issue', argsRedacted: { repo: 'octocat/Hello-World' }, reason: 'need approval', argsHash: hashArgs({ a: 1 }) },
+    payload: { toolName: 'github.create_issue', args: { repo: 'octocat/Hello-World' }, reason: 'need approval' },
   });
   expect(res.statusCode).toBe(200);
   return res.json().id as string;
@@ -139,7 +138,7 @@ describe('review item 4 — separation of duties (hosted mode, DATABASE_URL set)
       headers: { authorization: `Bearer ${sessionAs('tenant-a', 'user-1')}` },
       // Caller tries to lodge a destructive-looking tool as LOW risk; the server
       // must derive the real risk from the tool risk class, ignoring the body.
-      payload: { toolName: 'github.create_issue', argsRedacted: {}, reason: 'x', risk: 'LOW' },
+      payload: { toolName: 'github.create_issue', args: {}, reason: 'x', risk: 'LOW' },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().risk).toBe('HIGH'); // EXTERNAL_SIDE_EFFECT → HIGH, not the body's 'LOW'

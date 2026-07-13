@@ -23,7 +23,6 @@ import { UserRole } from '@jak-shield/shared';
 import { approvalsRoutes } from '@jak-shield/api/dist/routes/approvals.js';
 import { signSession } from '@jak-shield/auth';
 import { setApprovalQueue, InMemoryApprovalQueue } from '@jak-shield/approval-gateway';
-import { hashArgs } from '@jak-shield/core';
 
 const prevJwt = process.env.JAK_SHIELD_JWT_SECRET;
 const prevHmac = process.env.JAK_SHIELD_DECISION_HMAC;
@@ -48,7 +47,7 @@ async function create(tenantId: string, userId = `user-${tenantId}`): Promise<st
     method: 'POST',
     url: '/api/approvals',
     headers: { authorization: `Bearer ${session(tenantId, userId)}` },
-    payload: { toolName: 'github.create_issue', argsRedacted: { repo: 'octocat/Hello-World' }, reason: 'need approval', argsHash: hashArgs({ a: 1 }) },
+    payload: { toolName: 'github.create_issue', args: { repo: 'octocat/Hello-World' }, reason: 'need approval' },
   });
   expect(res.statusCode).toBe(200);
   return res.json().id as string;
