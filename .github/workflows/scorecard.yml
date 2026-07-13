@@ -24,13 +24,22 @@ jobs:
     permissions:
       contents: read
       actions: read
-      # administration: read is REQUIRED for the Branch-Protection check — without
-      # it the GITHUB_TOKEN cannot read branch protection / ruleset settings via the
-      # API, so Scorecard reports "branch protection not enabled" and scores 0
-      # regardless of the actual configuration. Read-only; grants no write path.
-      administration: read
       security-events: write
       id-token: write
+      # NOTE on the Branch-Protection check: it must READ branch protection /
+      # ruleset settings via the GitHub API, which requires the `administration`
+      # scope. That scope CANNOT be granted to the workflow GITHUB_TOKEN — the only
+      # valid `permissions:` keys are actions/checks/contents/deployments/
+      # discussions/id-token/issues/packages/pages/pull-requests/
+      # repository-projects/security-events/statuses. A prior change added
+      # `administration: read` here, which is an INVALID key: GitHub rejected the
+      # workflow with HTTP 422 "Unexpected value 'administration'" and every
+      # Scorecard run since failed to parse (0s, nothing published). That line is
+      # removed here so the workflow runs again. To actually score Branch-Protection,
+      # supply a fine-grained PAT (or GitHub App token) with `administration: read`
+      # to scorecard-action via its `repo_token` input / `GITHUB_AUTH_TOKEN` env,
+      # stored as a repository secret. That is an owner action, not done here, so
+      # Branch-Protection stays 0 until then.
 
     steps:
       # A workflow_run event always checks out the trusted default branch. It
