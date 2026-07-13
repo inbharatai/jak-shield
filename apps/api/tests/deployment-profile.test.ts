@@ -42,6 +42,40 @@ describe('deployment profiles', () => {
     })).toThrow(/requires DATABASE_URL/);
   });
 
+  test('self-hosted single-tenant fails closed without a durable audit sink (no silent ConsoleAuditSink)', () => {
+    // Neither DATABASE_URL (PrismaAuditSink) nor JAK_SHIELD_DATA_DIR
+    // (JsonFileAuditSink) is set → getAuditLogger() would fall back to the
+    // non-durable ConsoleAuditSink. A self-hosted server must not start in
+    // that state — audit events would be stdout-only, lost on restart.
+    expect(() => assertDeploymentProfileReady('self-hosted-single-tenant', {
+      SHIELD_API_HOST: '127.0.0.1',
+    })).toThrow(/durable audit sink/);
+  });
+
+  test('self-hosted single-tenant with JAK_SHIELD_DATA_DIR is ready (durable file audit sink)', () => {
+    expect(() => assertDeploymentProfileReady('self-hosted-single-tenant', {
+      SHIELD_API_HOST: '127.0.0.1',
+      JAK_SHIELD_DATA_DIR: '/var/lib/jak-shield',
+    })).not.toThrow();
+  });
+
+  test('self-hosted single-tenant may opt into console audit with a log aggregator', () => {
+    // An operator who captures stdout via Loki/CloudWatch/… may waive
+    // DURABILITY (not integrity — the per-entry HMAC chain still detects
+    // tampering) with SHIELD_ALLOW_CONSOLE_AUDIT=1.
+    expect(() => assertDeploymentProfileReady('self-hosted-single-tenant', {
+      SHIELD_API_HOST: '127.0.0.1',
+      SHIELD_ALLOW_CONSOLE_AUDIT: '1',
+    })).not.toThrow();
+  });
+
+  test('desktop-local may run without a durable audit sink (ephemeral local audit on the user machine)', () => {
+    expect(() => assertDeploymentProfileReady('desktop-local', {
+      SHIELD_API_HOST: '127.0.0.1',
+      SHIELD_AUTH_OPTIONAL: '1',
+    })).not.toThrow();
+  });
+
   test('only hosted multi-tenant fails closed on hydration', () => {
     expect(mustFailClosedOnHydration('hosted-multi-tenant')).toBe(true);
     expect(mustFailClosedOnHydration('desktop-local')).toBe(false);
