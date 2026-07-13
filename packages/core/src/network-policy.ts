@@ -23,10 +23,8 @@
  *      public IP, and hand `fetch` an IP-literal URL with the original `Host`
  *      header. `fetch` then connects to the IP WE validated (not a second DNS
  *      lookup that could rebind to a private address). This closes the TOCTOU/
- *      DNS-rebinding gap for plaintext HTTP. HTTPS SNI pinning needs an undici
- *      dispatcher (the global `fetch` exposes no per-request `servername`), so
- *      HTTPS keeps the hostname and the HTTPS TOCTOU remains a documented
- *      partial — see HTTPS_TOCTOU_NOTE below.
+ *      DNS-rebinding gap for HTTP. HTTPS uses a connection-time pinned lookup
+ *      while keeping the original hostname for SNI and certificate validation.
  *   4. Fetch with `redirect: 'manual'` and RE-VALIDATE every redirect target
  *      (so a public host that 302s to `127.0.0.1` is blocked at the hop).
  *   5. Stream the response body with a byte cap, CANCELLING the stream once the
@@ -36,6 +34,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { URL } from 'node:url';
+import { requestWithPinnedAddress } from './pinned-http.js';
 
 export const DEFAULT_MAX_BYTES = 1_000_000;
 export const DEFAULT_MAX_REDIRECTS = 5;
@@ -288,23 +287,24 @@ async function resolveHostForFetch(host: string): Promise<{ ok: true; ip: string
 
 export interface PrepareResult {
   ok: true;
-  /** The URL to actually `fetch` (IP-pinned for HTTP hostnames; unchanged for IP
-   *  literals and for HTTPS hostnames — see HTTPS_TOCTOU_NOTE). */
+  /** The URL to request. HTTP hostnames are rewritten to an IP literal; HTTPS
+   *  retains the hostname while `pinnedIp` controls connection-time lookup. */
   fetchUrl: string;
   /** The `Host` header to send (the original hostname) when the URL was
    *  IP-pinned; undefined when no pinning happened. */
   hostHeader?: string;
+  /** Already-validated address used by the connection-time DNS pin. */
+  pinnedIp?: string;
 }
 export type PrepareFetchTargetResult = PrepareResult | { ok: false; reason: string; host?: string };
 
 export const HTTPS_TOCTOU_NOTE =
-  'HTTPS TOCTOU is a documented partial: the global fetch() exposes no per-request servername/SNI, so an HTTPS hostname cannot be IP-pinned without breaking certificate validation. Closing it needs an undici dispatcher with a custom connect (servername = original host, socket = validated IP). Plaintext HTTP is pinned.';
+  'HTTPS hostname connections are pinned to the single validated address through a custom connection-time lookup while preserving the original hostname for SNI and certificate validation.';
 
 /**
- * Validate + (for HTTP hostnames) IP-pin a fetch target. IP-literal targets and
- * HTTPS hostnames return `fetchUrl = raw` (HTTPS pinning is the documented
- * partial — see HTTPS_TOCTOU_NOTE). HTTP hostnames resolve once and return an
- * IP-literal `fetchUrl` + the original `Host` header.
+ * Validate and pin a fetch target. HTTP hostnames use an IP-literal URL plus
+ * the original Host header. HTTPS retains the hostname for TLS identity while
+ * the transport uses `pinnedIp` as its only connection-time lookup result.
  */
 async function prepareFetchTarget(raw: string): Promise<PrepareFetchTargetResult> {
   let u: URL;
@@ -327,9 +327,9 @@ async function prepareFetchTarget(raw: string): Promise<PrepareFetchTargetResult
   const r = await resolveHostForFetch(host);
   if (!r.ok) return { ok: false, reason: r.reason, host };
   if (u.protocol === 'https:') {
-    // Cannot pin SNI without an undici dispatcher — leave the hostname so TLS
-    // cert validation + SNI still work. The HTTPS TOCTOU remains (documented).
-    return { ok: true, fetchUrl: raw };
+    // Keep the original hostname in the URL for TLS SNI and certificate checks,
+    // but force connection-time resolution to the already validated address.
+    return { ok: true, fetchUrl: raw, pinnedIp: r.ip };
   }
   const pinned = new URL(raw);
   pinned.hostname = r.ip;
@@ -425,13 +425,20 @@ export async function fetchWithNetworkPolicy(url: string, opts: NetworkPolicyOpt
       if (target.hostHeader) headers.host = target.hostHeader;
       let res: Response;
       try {
-        res = await fetch(target.fetchUrl, {
-          method: opts.method ?? 'GET',
-          headers,
-          body: opts.body,
-          redirect: 'manual',
-          signal: ctrl.signal,
-        });
+        res = target.pinnedIp
+          ? await requestWithPinnedAddress(target.fetchUrl, target.pinnedIp, {
+              method: opts.method ?? 'GET',
+              headers,
+              body: opts.body,
+              signal: ctrl.signal,
+            })
+          : await fetch(target.fetchUrl, {
+              method: opts.method ?? 'GET',
+              headers,
+              body: opts.body,
+              redirect: 'manual',
+              signal: ctrl.signal,
+            });
       } catch (err) {
         return { success: false, status: 0, statusText: '', body: '', truncated: false, finalUrl: current, redirects, error: (err as Error).message };
       }

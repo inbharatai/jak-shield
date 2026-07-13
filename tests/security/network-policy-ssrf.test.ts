@@ -15,26 +15,41 @@
  *   (d) `fetchWithNetworkPolicy` now resolves a hostname ONCE and PINS the
  *       validated public IP into the connection (with the original `Host`
  *       header), closing the DNS-rebinding TOCTOU for plaintext HTTP. HTTPS
- *       keeps the hostname (the global `fetch` exposes no per-request SNI) —
- *       that partial is documented, and this file asserts the HTTPS path still
- *       FAILS CLOSED on a private resolution (validation still happens).
+ *       is now pinned the SAME way: the original hostname is kept for TLS SNI
+ *       and certificate hostname verification, while a connection-time `lookup`
+ *       forces the socket onto the already-validated address (no second DNS
+ *       lookup that could rebind). This file asserts the HTTPS path routes
+ *       through that pinned transport (NOT global `fetch`) and still FAILS
+ *       CLOSED on a private or mixed public/private resolution.
  *
  * DNS is mocked (`vi.mock('node:dns/promises')`) so the rebinding scenarios are
  * deterministic and need no network. The unit under test is the real
  * `fetchWithNetworkPolicy` / `validateUrl` / `classifyHost`; `globalThis.fetch`
  * is stubbed only to record the pinned URL + Host header (external boundary).
  */
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyHost, validateUrl, fetchWithNetworkPolicy, HTTPS_TOCTOU_NOTE } from '@jak-shield/core';
 
 // Mock `node:dns/promises` so hostname resolution is deterministic. vi.hoisted
 // keeps the mock fn reference stable across the hoisted vi.mock factory.
-const { lookupMock } = vi.hoisted(() => ({ lookupMock: vi.fn() }));
+const { lookupMock, httpsRequestMock } = vi.hoisted(() => ({
+  lookupMock: vi.fn(),
+  httpsRequestMock: vi.fn(),
+}));
 vi.mock('node:dns/promises', () => ({ lookup: lookupMock }));
+// HTTPS hostnames are pinned at connection time through `requestWithPinnedAddress`
+// (node:https), not the global `fetch`. Mock node:https/node:http so the HTTPS
+// integration path is deterministic and never opens a real socket. HTTP tests
+// still stub `globalThis.fetch`, which this mock leaves untouched.
+vi.mock('node:https', () => ({ request: httpsRequestMock }));
+vi.mock('node:http', () => ({ request: httpsRequestMock }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   lookupMock.mockReset();
+  httpsRequestMock.mockReset();
 });
 
 describe('review item 10(a) — IPv4-mapped IPv6 in hex form is caught', () => {
@@ -224,47 +239,114 @@ describe('review item 10(d) — resolve-once IP pin closes the HTTP TOCTOU', () 
   });
 });
 
-describe('review item 10(d) — HTTPS TOCTOU is a documented partial (fail-closed on private)', () => {
-  let fetchCalls: Array<{ url: string; headers?: Record<string, string> }> = [];
+describe('review item 10(d) — HTTPS is pinned at connection time (DNS-rebinding TOCTOU closed)', () => {
+  let fetchCalls: Array<{ url: string; headers?: Record<string, string> }>;
+  let pinnedCalls: Array<Record<string, unknown>>;
+
   beforeEach(() => {
     fetchCalls = [];
+    pinnedCalls = [];
   });
 
-  it('documents the HTTPS partial in the exported note', () => {
-    expect(HTTPS_TOCTOU_NOTE).toMatch(/HTTPS TOCTOU/i);
-    expect(HTTPS_TOCTOU_NOTE).toMatch(/undici|SNI|servername/i);
+  // Make the mocked node:https request "succeed" with a 200 body, recording the
+  // options the pinned transport passed (servername, hostname, Host header, and
+  // the connection-time `lookup`). A real HTTPS response emits Buffer chunks,
+  // so the mock emits a Buffer too (a string chunk would not be a Uint8Array).
+  const installPinnedOk = () => {
+    httpsRequestMock.mockImplementation(
+      (options: Record<string, unknown>, onResponse: (res: Readable) => void) => {
+        pinnedCalls.push(options);
+        const req = new EventEmitter() as EventEmitter & {
+          write: ReturnType<typeof vi.fn>;
+          end: () => void;
+          destroy: ReturnType<typeof vi.fn>;
+        };
+        req.write = vi.fn();
+        req.destroy = vi.fn();
+        req.end = () => {
+          const res = Readable.from([Buffer.from('ok')]) as Readable & {
+            statusCode?: number;
+            statusMessage?: string;
+            headers?: Record<string, string>;
+          };
+          res.statusCode = 200;
+          res.statusMessage = 'OK';
+          res.headers = { 'content-type': 'text/plain' };
+          onResponse(res);
+        };
+        return req;
+      },
+    );
+  };
+
+  const fetchOk = async (url: string, opts?: { headers?: Record<string, string> }) => {
+    fetchCalls.push({ url, headers: opts?.headers });
+    return { ok: true, status: 200, statusText: 'OK', body: null } as unknown as Response;
+  };
+
+  it('documents that HTTPS is pinned while preserving TLS identity', () => {
+    expect(HTTPS_TOCTOU_NOTE).toMatch(/pinned|validated address/i);
+    expect(HTTPS_TOCTOU_NOTE).toMatch(/SNI|certificate/i);
   });
 
-  it('keeps the hostname for HTTPS (SNI preserved; NOT IP-pinned)', async () => {
-    // The global fetch() exposes no per-request servername, so an HTTPS
-    // hostname cannot be IP-pinned without breaking cert validation. The
-    // hostname is kept so SNI/cert validation still work — the HTTPS TOCTOU
-    // remains (documented). fetch must be called with the ORIGINAL hostname.
+  it('routes HTTPS through the pinned transport (NOT global fetch), preserving SNI + Host', async () => {
     lookupMock.mockResolvedValue([{ address: '8.8.8.8', family: 4 }]);
-    vi.stubGlobal('fetch', async (url: string, opts?: { headers?: Record<string, string> }) => {
-      fetchCalls.push({ url, headers: opts?.headers });
-      return { ok: true, status: 200, statusText: 'OK', body: null } as unknown as Response;
-    });
+    installPinnedOk();
+    const fetchSpy = vi.fn(fetchOk);
+    vi.stubGlobal('fetch', fetchSpy);
 
-    const res = await fetchWithNetworkPolicy('https://rebind.test/path', { maxBytes: 1000 });
+    const res = await fetchWithNetworkPolicy('https://rebind.test:8443/path?q=1', { maxBytes: 1000 });
+
     expect(res.success).toBe(true);
-    expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0]!.url).toBe('https://rebind.test/path'); // hostname, not IP
-    expect(fetchCalls[0]!.headers?.host).toBeUndefined(); // no pin → no Host override
+    expect(fetchSpy).not.toHaveBeenCalled(); // HTTPS does NOT use global fetch
+    expect(pinnedCalls).toHaveLength(1); // it uses the pinned transport
+    const opts = pinnedCalls[0]!;
+    expect(opts.hostname).toBe('rebind.test'); // original hostname kept
+    expect(opts.servername).toBe('rebind.test'); // SNI = original hostname → cert check intact
+    expect(opts.port).toBe('8443');
+    expect(opts.path).toBe('/path?q=1');
+    expect(opts.headers).toMatchObject({ host: 'rebind.test:8443' }); // original Host preserved
+    // The connection-time lookup must return ONLY the validated IP — never a
+    // second DNS lookup that could rebind to a private address.
+    const lookup = opts.lookup as (
+      hostname: string,
+      options: unknown,
+      cb: (err: NodeJS.ErrnoException | null, address: string) => void,
+    ) => void;
+    const looked = await new Promise<string>((resolve, reject) =>
+      lookup('rebind.test', {}, (err, address) => (err ? reject(err) : resolve(address as string))),
+    );
+    expect(looked).toBe('8.8.8.8');
   });
 
-  it('still FAILS CLOSED when an HTTPS hostname resolves to a private address', async () => {
-    // Validation still happens for HTTPS — only the PIN is skipped. A private
-    // resolution must be rejected, not silently fetched.
+  it('FAILS CLOSED before transport when HTTPS resolves to a private address', async () => {
     lookupMock.mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
-    vi.stubGlobal('fetch', async (url: string) => {
-      fetchCalls.push({ url });
-      return { ok: true, status: 200, statusText: 'OK', body: null } as unknown as Response;
-    });
+    const fetchSpy = vi.fn(fetchOk);
+    vi.stubGlobal('fetch', fetchSpy);
 
     const res = await fetchWithNetworkPolicy('https://rebind.test/path', { maxBytes: 1000 });
+
     expect(res.success).toBe(false);
     expect(res.error).toContain('loopback');
-    expect(fetchCalls).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(httpsRequestMock).not.toHaveBeenCalled(); // rejected before any transport
+  });
+
+  it('FAILS CLOSED on a mixed public/private DNS answer', async () => {
+    // One public + one loopback address: any forbidden address fails the whole
+    // answer closed, so the pinned transport never opens.
+    lookupMock.mockResolvedValue([
+      { address: '8.8.8.8', family: 4 },
+      { address: '127.0.0.1', family: 4 },
+    ]);
+    const fetchSpy = vi.fn(fetchOk);
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const res = await fetchWithNetworkPolicy('https://rebind.test/path', { maxBytes: 1000 });
+
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('loopback');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(httpsRequestMock).not.toHaveBeenCalled();
   });
 });
