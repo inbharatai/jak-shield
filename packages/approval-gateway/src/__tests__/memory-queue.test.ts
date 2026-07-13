@@ -117,10 +117,42 @@ describe('InMemoryApprovalQueue', () => {
     });
     await q.decide({ id: decided.id, decidedBy: 'u', status: ApprovalStatus.APPROVED });
 
-    const expiredCount = await q.expireStale();
+    const expiredCount = await q.expireStale('ten1');
     expect(expiredCount).toBe(1);
     expect((await q.get(stale.id))?.status).toBe(ApprovalStatus.EXPIRED);
     expect((await q.get(fresh.id))?.status).toBe(ApprovalStatus.PENDING);
     expect((await q.get(decided.id))?.status).toBe(ApprovalStatus.APPROVED);
+  });
+
+  it('expireStale(tenantId) is tenant-scoped — cannot expire another tenant’s stale pendings', async () => {
+    // A past-due PENDING record owned by tenant A.
+    const staleA = await q.create({
+      tenantId: 'tenA',
+      toolName: 't',
+      argsRedacted: {},
+      reason: 'x',
+      risk: RiskLevel.LOW,
+      expiresInSeconds: -1,
+    });
+    // A past-due PENDING record owned by tenant B (must NOT be touched by A's sweep).
+    const staleB = await q.create({
+      tenantId: 'tenB',
+      toolName: 't',
+      argsRedacted: {},
+      reason: 'x',
+      risk: RiskLevel.LOW,
+      expiresInSeconds: -1,
+    });
+
+    const expiredCount = await q.expireStale('tenA');
+    expect(expiredCount).toBe(1);
+    expect((await q.get(staleA.id))?.status).toBe(ApprovalStatus.EXPIRED);
+    // tenant B's stale record is untouched — no cross-tenant write.
+    expect((await q.get(staleB.id))?.status).toBe(ApprovalStatus.PENDING);
+
+    // B's own sweep then expires B's record.
+    const expiredB = await q.expireStale('tenB');
+    expect(expiredB).toBe(1);
+    expect((await q.get(staleB.id))?.status).toBe(ApprovalStatus.EXPIRED);
   });
 });

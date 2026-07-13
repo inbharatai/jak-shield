@@ -170,8 +170,11 @@ export const approvalsRoutes: FastifyPluginAsync = async (app) => {
   // Review item 5: expire-stale is maintenance that mutates tenant approval
   // state — it must be authenticated and restricted to TENANT_ADMIN (or run by
   // a scheduler). It is no longer an unauthenticated open route.
-  app.post('/expire-stale', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)] }, async () => {
-    const n = await queue.expireStale();
+  app.post('/expire-stale', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.TENANT_ADMIN)] }, async (req) => {
+    // Scope the sweep to the caller's tenant only — a TENANT_ADMIN of tenant A
+    // must not expire tenant B's stale pendings (cross-tenant write). resolveAuth
+    // guarantees req.auth.tenantId is set (it 401s otherwise).
+    const n = await queue.expireStale(req.auth!.tenantId);
     return { expired: n };
   });
 };

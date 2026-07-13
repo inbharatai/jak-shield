@@ -87,12 +87,34 @@ describe('JsonFileApprovalQueue', () => {
     const fresh = await q1.create({ tenantId: 'ten1', toolName: 't', argsRedacted: {}, reason: 'x', risk: RiskLevel.LOW, expiresInSeconds: 3600 });
 
     const q2 = new JsonFileApprovalQueue(file);
-    const expired = await q2.expireStale();
+    const expired = await q2.expireStale('ten1');
     expect(expired).toBe(1);
 
     const q3 = new JsonFileApprovalQueue(file);
     expect((await q3.get(stale.id))?.status).toBe(ApprovalStatus.EXPIRED);
     expect((await q3.get(fresh.id))?.status).toBe(ApprovalStatus.PENDING);
+  });
+
+  it('expireStale(tenantId) is tenant-scoped — cannot expire another tenant’s stale pendings', async () => {
+    const q1 = new JsonFileApprovalQueue(file);
+    const staleA = await q1.create({ tenantId: 'tenA', toolName: 't', argsRedacted: {}, reason: 'x', risk: RiskLevel.LOW, expiresInSeconds: -1 });
+    const staleB = await q1.create({ tenantId: 'tenB', toolName: 't', argsRedacted: {}, reason: 'x', risk: RiskLevel.LOW, expiresInSeconds: -1 });
+
+    // A fresh instance (restart) sweeps tenant A only.
+    const q2 = new JsonFileApprovalQueue(file);
+    const expired = await q2.expireStale('tenA');
+    expect(expired).toBe(1);
+
+    const q3 = new JsonFileApprovalQueue(file);
+    expect((await q3.get(staleA.id))?.status).toBe(ApprovalStatus.EXPIRED);
+    // tenant B's stale record survives A's sweep — no cross-tenant write.
+    expect((await q3.get(staleB.id))?.status).toBe(ApprovalStatus.PENDING);
+
+    // B's own sweep then expires B's record, persisted across a restart.
+    const q4 = new JsonFileApprovalQueue(file);
+    await q4.expireStale('tenB');
+    const q5 = new JsonFileApprovalQueue(file);
+    expect((await q5.get(staleB.id))?.status).toBe(ApprovalStatus.EXPIRED);
   });
 
   it('decide() throws on an unknown approval id', async () => {

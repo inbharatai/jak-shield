@@ -54,11 +54,16 @@ export class InMemoryApprovalQueue implements ApprovalQueue {
     return updated;
   }
 
-  async expireStale(): Promise<number> {
+  async expireStale(tenantId: string): Promise<number> {
     const now = Date.now();
     let count = 0;
     for (const [id, record] of this.store.entries()) {
-      if (record.status === ApprovalStatus.PENDING && record.expiresAt && new Date(record.expiresAt).getTime() < now) {
+      if (
+        record.tenantId === tenantId &&
+        record.status === ApprovalStatus.PENDING &&
+        record.expiresAt &&
+        new Date(record.expiresAt).getTime() < now
+      ) {
         this.store.set(id, { ...record, status: ApprovalStatus.EXPIRED, decidedAt: new Date().toISOString() });
         count++;
       }
