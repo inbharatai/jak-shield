@@ -38,7 +38,7 @@ import {
 import type { ArtifactRef, PolicyMode, RiskCase, RegistryProvider, Watchlists, RiskCaseReview } from '@jak-shield/risk-detectors';
 import { verifyRiskCaseSignature } from '@jak-shield/core';
 import { renderRiskReportPdf } from '../report-pdf.js';
-import { optionalAuth } from '../middleware/auth.js';
+import { optionalAuth, resolveAuth } from '../middleware/auth.js';
 
 const EMPTY_WATCHLISTS: Watchlists = { trustedVendors: [], blockedDomains: [], suspiciousPaymentAccounts: [] };
 
@@ -55,9 +55,13 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
   /**
    * POST /api/risk/scan — body: { artifact, policyMode?, watchlists?, packs? }
    * Returns the signed RiskCase (findings, score, recommendedAction, provenance,
-   * signature). Mirrors the shield.scan_* MCP tools over REST.
+   * signature). Mirrors the shield.scan_* MCP tools over REST. Hosted-mode auth:
+   * `resolveAuth` 401s an unauthenticated caller — an open scan endpoint would
+   * let anyone drive server-side detector + RDAP lookups. In local desktop mode
+   * (SHIELD_AUTH_OPTIONAL=1) it yields the local identity, so the dashboard +
+   * browser extension (which sends a Bearer apiKey when configured) keep working.
    */
-  app.post('/scan', async (req, reply) => {
+  app.post('/scan', { preHandler: resolveAuth }, async (req, reply) => {
     const body = (req.body ?? {}) as {
       artifact: Partial<ArtifactRef> & { kind: ArtifactRef['kind'] };
       policyMode?: PolicyMode;
@@ -88,8 +92,9 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
   /**
    * GET /api/risk/policy-modes — the four modes with their thresholds + sensitivity,
    * so the dashboard can render a mode picker without duplicating the config.
+   * Authenticated (`resolveAuth`) so the mode catalog is not an open hosted endpoint.
    */
-  app.get('/policy-modes', async () => ({
+  app.get('/policy-modes', { preHandler: resolveAuth }, async () => ({
     modes: POLICY_MODES.map((m) => resolvePolicyMode(m)),
     defaultMode: 'general',
   }));
@@ -97,8 +102,9 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
   /**
    * POST /api/risk/verify — body: a RiskCase. Returns whether its HMAC signature
    * is valid (and still accepted under the current/previous key window).
+   * Authenticated (`resolveAuth`) so signature verification is not an open endpoint.
    */
-  app.post('/verify', async (req) => {
+  app.post('/verify', { preHandler: resolveAuth }, async (req) => {
     const riskCase = req.body as RiskCase;
     return { valid: verifyRiskCaseSignature(riskCase) };
   });
