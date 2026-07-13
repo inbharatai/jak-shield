@@ -7,11 +7,16 @@
  * non-base tenant → a persisted per-tenant Floodgate lockdown silently LIFTED.
  *
  * The fix: `setSecurityLevel` persists the FULL per-tenant state (level + reason
- * + actor + enteredAt + blockedCount) through the `pendingWrite` chain (so a
- * caller's `await flushSettings()` awaits it), and `hydrateTenantSecurityOverrides()`
- * repopulates the override map from the durable store at boot. Lifts are
- * fail-closed (persist-first-then-commit); tightens commit in-memory and
- * fire-and-forget the persist (the safe direction is to stay tight).
+ * + actor + enteredAt + blockedCount) through the awaited, rejecting
+ * `pendingWrite` chain, and `hydrateTenantSecurityOverrides()` repopulates the
+ * override map from the durable store at boot. BOTH lifts and tightens are now
+ * fail-closed: the durable write is AWAITED, and on rejection the in-memory
+ * level stays at the safe (tighter) side and `setSecurityLevel` returns null so
+ * the operator sees the failure (no silent fire-and-forget that a restart would
+ * revert). Hydration THROWS on a store read failure (the boot caller's
+ * `mustFailClosedOnHydration` gate then fails-startup for hosted or recovers for
+ * local), and a corrupt/unknown persisted level fails CLOSED to `floodgate`
+ * rather than being skipped to inherit base=normal.
  *
  * No DB is available in the unit environment, so the durable store is the real
  * `JsonFileSettingsStore` (atomic temp-file + rename) for the restart case, and
@@ -89,30 +94,39 @@ describe('review item 9 — per-tenant Floodgate durability', () => {
   });
 
   it('a lift (reopen) is fail-closed: if the durable write fails, the lockdown is NOT lifted', async () => {
-    // A store whose saveTenantSecurityState REJECTS (simulates a durable-sink
-    // failure mid-reopen). The in-memory level must stay at floodgate.
-    const failingStore: SettingsStore = new (class extends InMemorySettingsStore {
+    // A store whose saveTenantSecurityState SUCCEEDS on the tighten (so the
+    // lockdown durably lands) but REJECTS on the subsequent reopen (simulates a
+    // durable-sink failure mid-reopen). The in-memory level must stay floodgate.
+    let calls = 0;
+    const failingLiftStore: SettingsStore = new (class extends InMemorySettingsStore {
       async saveTenantSecurityState(): Promise<void> {
-        throw new Error('durable sink unavailable');
+        calls += 1;
+        if (calls >= 2) throw new Error('durable sink unavailable');
       }
     })();
-    setSettingsStore(failingStore);
+    setSettingsStore(failingLiftStore);
     await loadSettings();
 
-    // Close (tighten) — commits in-memory; the persist is fire-and-forget and its
-    // failure is logged, but the in-memory level stays floodgate (fail-closed).
-    await closeFloodgate('incident: tenant A compromise', 'ops-a', 'tenantA');
+    // Close (tighten) — commits in-memory FIRST, then awaits the durable write.
+    // Save #1 succeeds → the lockdown durably lands and the call returns non-null.
+    const closed = await closeFloodgate('incident: tenant A compromise', 'ops-a', 'tenantA');
+    expect(closed).not.toBeNull();
     expect(getSecurityLevel('tenantA')).toBe('floodgate');
 
-    // Reopen (LIFT) — must persist the new state FIRST. The store rejects → the
-    // lift must NOT take effect → returns null + the level stays floodgate.
+    // Reopen (LIFT) — must persist the new (lower) state FIRST. Save #2 rejects
+    // → the lift must NOT take effect → returns null + the level stays floodgate.
     const r = await reopenFloodgate('threat contained, all clear', 'admin-a', 'normal', 'tenantA');
     expect(r).toBeNull();
     expect(getSecurityLevel('tenantA')).toBe('floodgate');
     expect(getFloodgateStatus('tenantA').locked).toBe(true);
   });
 
-  it('hydration failure does not throw; tenants inherit the base posture (defined state)', async () => {
+  it('hydration failure THROWS (fail-closed) so the boot gate can fail-startup or recover', async () => {
+    // D3 reversal: a store read failure is NO LONGER swallowed inside the
+    // helper (swallowing let every non-base tenant inherit base=normal → a
+    // persisted Floodgate lockdown silently LIFTED on a flaky read). hydrate
+    // now throws; the boot caller (apps/api server.ts mustFailClosedOnHydration)
+    // decides startup-failure (hosted) vs recovery-continue (local/desktop).
     const throwingStore: SettingsStore = new (class extends InMemorySettingsStore {
       async listTenantSecurityStates(): Promise<Array<{ level: string; tenantId: string }>> {
         throw new Error('cannot read tenant states');
@@ -121,23 +135,22 @@ describe('review item 9 — per-tenant Floodgate durability', () => {
     setSettingsStore(throwingStore);
     await loadSettings();
 
-    // Hydration must not throw even though the store is broken.
-    await expect(hydrateTenantSecurityOverrides()).resolves.toBeUndefined();
+    await expect(hydrateTenantSecurityOverrides()).rejects.toThrow('cannot read tenant states');
 
-    // A tenant with a (now-unreadable) persisted override inherits the base level
-    // rather than an undefined/crashed state. Base is normal here.
+    // Recovery: after the boot caller catches the throw, the override map is
+    // empty → a tenant with an unreadable override inherits the base posture
+    // (normal here), and the control plane still operates post-recovery.
     expect(getSecurityLevel('tenantA')).toBe('normal');
-    // And the control plane still works after the failed hydration.
     const r = await setSecurityLevel('strict', 'post-recovery tightening', 'ops', 'tenantA');
     expect(r).not.toBeNull();
     expect(getSecurityLevel('tenantA')).toBe('strict');
   });
 
-  it('a malformed / future-version persisted level is rejected (skipped), not loaded as an invalid level', async () => {
-    // A row persisted by a newer, incompatible schema version carries a level
-    // the current process does not recognise. Hydration must SKIP it (the
-    // tenant inherits base) rather than install an invalid level that would
-    // break the decide() gate.
+  it('a malformed / future-version persisted level fails CLOSED to floodgate, not silently lifted', async () => {
+    // D3 reversal: a row carrying a level the current process does not
+    // recognise is NO LONGER skipped (skipping inherited base=normal → a
+    // lockdown silently lifted). The tenant is locked to `floodgate` until an
+    // operator corrects the durable record. A VALID level still hydrates.
     const malformedStore: SettingsStore = new (class extends InMemorySettingsStore {
       async listTenantSecurityStates() {
         return [
@@ -150,9 +163,29 @@ describe('review item 9 — per-tenant Floodgate durability', () => {
     await loadSettings();
     await hydrateTenantSecurityOverrides();
 
-    // tenantA's malformed level is rejected → inherits base (normal).
-    expect(getSecurityLevel('tenantA')).toBe('normal');
-    // tenantB's valid level is loaded → floodgate survives.
+    // tenantA's unknown level → fail-closed to floodgate (NOT skipped to normal).
+    expect(getSecurityLevel('tenantA')).toBe('floodgate');
+    expect(getFloodgateStatus('tenantA').locked).toBe(true);
+    // tenantB's valid level hydrates normally → floodgate survives.
     expect(getSecurityLevel('tenantB')).toBe('floodgate');
+  });
+
+  it('a tighten is fail-closed: if the durable write rejects, the level STILL tightens in-memory and the failure is surfaced (null)', async () => {
+    // D5 fix: tightening is no longer fire-and-forget. The durable write is
+    // awaited; on rejection the in-memory level stays at the TIGHTER level
+    // (fail-closed = stay tight) and setSecurityLevel returns null so the
+    // operator is alerted (no silent swallow that a restart would revert).
+    const failingStore: SettingsStore = new (class extends InMemorySettingsStore {
+      async saveTenantSecurityState(): Promise<void> {
+        throw new Error('durable sink unavailable');
+      }
+    })();
+    setSettingsStore(failingStore);
+    await loadSettings();
+
+    const r = await setSecurityLevel('floodgate', 'incident: tenant A compromise', 'ops-a', 'tenantA');
+    expect(r).toBeNull(); // persist rejected → surfaced, not swallowed
+    expect(getSecurityLevel('tenantA')).toBe('floodgate'); // in-memory tightened regardless
+    expect(getFloodgateStatus('tenantA').locked).toBe(true);
   });
 });

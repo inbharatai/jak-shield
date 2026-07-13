@@ -544,9 +544,13 @@ export async function listTenantSecurityStates(): Promise<Array<TenantSecuritySt
 }
 
 /** Fire-and-forget full-state persist chained through `pendingWrite` so
- *  `await flushSettings()` awaits it. Errors are logged, not thrown (a failing
- *  sink must not break the sync control path; fail-closed is handled in
- *  security-level.ts for the lift case via the awaited path). */
+ *  `await flushSettings()` awaits it. Errors are logged, not thrown.
+ *
+ *  NOTE: as of the D5 fail-closed fix, both the tighten AND lift paths in
+ *  `security-level.ts` use the awaited, rejecting `saveTenantSecurityStateChained`
+ *  so a failed persist is surfaced (returns null) rather than silently swallowed.
+ *  This fire-and-forget helper is retained for compatibility but is no longer on
+ *  the security-level control path — do NOT route fail-closed state through it. */
 export function persistTenantSecurityState(state: TenantSecurityState, tenantId: string): void {
   const store = getSettingsStore();
   pendingWrite = pendingWrite
