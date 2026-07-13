@@ -21,9 +21,11 @@ const TIMEOUT_MS = Number(process.env.SHIELD_SHELL_TIMEOUT_MS ?? 10_000);
 // an agent running on a user's machine cannot spawn processes at all. Default
 // is enabled so the CLI / hosted path and the existing tests are unaffected.
 // Read at execute time (not module load) so a profile/env change takes effect
-// without a restart and is unit-testable per-test.
+// without a restart and is unit-testable per-test. Normalize casing and
+// surrounding whitespace so common deployment values such as `FALSE` and
+// ` false ` cannot accidentally bypass the disable control.
 function shellEnabled(): boolean {
-  return process.env.SHIELD_SHELL_ENABLED !== 'false';
+  return process.env.SHIELD_SHELL_ENABLED?.trim().toLowerCase() !== 'false';
 }
 
 // Review item 11 — a fixed sandbox cwd the connector may run inside. When set,
