@@ -21,6 +21,7 @@
  *    async tree and cannot leak across concurrent requests sharing a tick.
  */
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createShieldServer, bootSettings } from './server.js';
 import { createLogger, UserRole } from '@jak-shield/shared';
@@ -79,13 +80,13 @@ export function resolveMcpHttpConfig(overrides: Partial<McpHttpConfig> = {}): Mc
  * process.exit) keeps this unit-testable; the CLI entry turns the throw into an exit.
  */
 export function validateBootConfig(cfg: McpHttpConfig): void {
-  if (
-    cfg.host === '0.0.0.0' &&
-    !cfg.requireAuth &&
-    process.env.SHIELD_MCP_ALLOW_OPEN_UNAUTH !== '1'
-  ) {
+  // G8 — IPv6 all-interfaces wildcards ('::' / '::0') are equivalent to 0.0.0.0.
+  // The original guard only matched the IPv4 wildcard, so SHIELD_MCP_HTTP_HOST=::
+  // with auth disabled silently booted an open policy endpoint on every interface.
+  const allInterfaces = cfg.host === '0.0.0.0' || cfg.host === '::' || cfg.host === '::0';
+  if (allInterfaces && !cfg.requireAuth && process.env.SHIELD_MCP_ALLOW_OPEN_UNAUTH !== '1') {
     throw new Error(
-      'Refusing to start: SHIELD_MCP_HTTP_HOST=0.0.0.0 with auth disabled ' +
+      'Refusing to start: SHIELD_MCP_HTTP_HOST=' + cfg.host + ' with auth disabled ' +
         '(SHIELD_MCP_REQUIRE_AUTH=0) is an open policy endpoint. Bind loopback ' +
         '(the default), enable auth, or set SHIELD_MCP_ALLOW_OPEN_UNAUTH=1 to ' +
         'acknowledge the risk.',
@@ -97,6 +98,18 @@ interface TransportEntry {
   transport: StreamableHTTPServerTransport;
   tenantId: string;
   lastUsed: number;
+}
+
+/**
+ * G3 — per-transport session IDs are UUIDv4 from node:crypto's CSPRNG, not the
+ * old `sess_${Date.now()}_${Math.random()}` concat. The old scheme was
+ * predictable inside a tight time window and used Math.random() (non-crypto),
+ * so an attacker who could observe one session id could narrow the next.
+ * Exported so the regression test can assert format + uniqueness without
+ * booting the full server.
+ */
+export function generateSessionId(): string {
+  return randomUUID();
 }
 
 /** Drop transports idle longer than the TTL. O(n) but n is bounded by maxTransports. */
@@ -132,8 +145,9 @@ function makeTransportFactory(cfg: McpHttpConfig, transports: Map<string, Transp
     }
     const server = createShieldServer();
     const transport = new StreamableHTTPServerTransport({
-      // Per-transport session id (the SDK keeps it internal); unique + non-predictable.
-      sessionIdGenerator: () => `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+      // Per-transport session id (the SDK keeps it internal); UUIDv4 from the
+      // CSPRNG — unique and non-predictable (G3).
+      sessionIdGenerator: generateSessionId,
     });
     await server.connect(transport);
     transports.set(tenantId, { transport, tenantId, lastUsed: Date.now() });
@@ -211,7 +225,12 @@ let booted = false;
 /** Run the boot asserts + settings hydration + durable cap-token store once. */
 async function bootOnce(): Promise<void> {
   if (booted) return;
-  booted = true;
+  // G1 — only latch `booted` on SUCCESS. The original set booted=true BEFORE the
+  // asserts; if assertSigningSecretReady / assertCapabilityPolicyReady / bootSettings
+  // threw, the latch stayed true and every later request skipped boot entirely → the
+  // gateway served requests with un-booted (default/dev) settings and the
+  // production fail-closed asserts never re-ran. On throw we leave booted=false so
+  // a retry re-attempts boot (the asserts can then succeed once env is fixed).
   // P1-18: fail closed in production if the signing secret or the capability-token
   // policy is missing/invalid. No-ops outside production.
   assertSigningSecretReady();
@@ -224,11 +243,17 @@ async function bootOnce(): Promise<void> {
     setTokenConsumptionStore(new PrismaTokenConsumptionStore());
     log.info('Using PrismaTokenConsumptionStore (DATABASE_URL configured) — durable cap-token burn');
   }
+  booted = true;
 }
 
 /** Reset the boot-once latch (test-only: lets a suite re-boot under fresh env). */
 export function __resetHttpBootForTests(): void {
   booted = false;
+}
+
+/** Inspect the boot-once latch (test-only: proves a failed boot does not latch). */
+export function __isHttpBootedForTests(): boolean {
+  return booted;
 }
 
 /**
