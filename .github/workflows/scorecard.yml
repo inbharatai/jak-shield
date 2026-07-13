@@ -24,6 +24,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # administration: read is REQUIRED for the Branch-Protection check — without
+      # it the GITHUB_TOKEN cannot read branch protection / ruleset settings via the
+      # API, so Scorecard reports "branch protection not enabled" and scores 0
+      # regardless of the actual configuration. Read-only; grants no write path.
+      administration: read
       security-events: write
       id-token: write
 
