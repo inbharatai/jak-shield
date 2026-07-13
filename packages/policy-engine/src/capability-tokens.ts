@@ -7,9 +7,13 @@
  * Format: jks-cap.<base64url(header)>.<base64url(payload)>.<base64url(hmac)>
  *
  * Payload claims:
+ *   v:   token/format version (current = 2; v1 = legacy 64-bit digest, rejected
+ *        by default — see verifyCapability)
  *   tid: tenant id
  *   tn:  tool name
- *   ah:  args hash (sha256 of canonicalized args, 16 hex chars)
+ *   ah:  args-binding digest (v2: full 256-bit domain-separated SHA-256 over
+ *        "jak-shield:capability-action:v2\0"+tid+"\0"+tn+"\0"+connectorId+"\0"+
+ *        canonicalArgs; v1: 64-bit sha256 of canonicalized args)
  *   jti: single-use id (uuid-ish)
  *   exp: unix epoch seconds — defaults to now+60
  *   iat: unix epoch seconds
@@ -102,9 +106,47 @@ function b64urlDecode(s: string): Buffer {
   return Buffer.from(str, 'base64');
 }
 
-export function hashArgs(args: unknown): string {
-  const canonical = stableStringify(args);
-  return createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+/**
+ * Capability-token args-binding hash (Stage 2 item 5 — full-width + domain-separated).
+ *
+ * v2 binds the digest to the FULL calling context — a domain separator naming the
+ * protocol + version, the tenant, the tool, and (optionally) the connector
+ * instance — followed by the canonical args, and emits the FULL 256-bit SHA-256.
+ * The prior v1 `slice(0, 16)` was only 64 bits (a birthday-collision risk for a
+ * security binding: ~2^32 before a same-`ah` collision lets a token minted for
+ * args A be replayed for args B). The domain separator also prevents
+ * cross-protocol confusion — e.g. this digest cannot collide with the
+ * `@jak-shield/core` action hash over the same args — and binds the token to its
+ * tenant+tool at the digest layer. The HMAC signature over the token remains the
+ * anti-forgery control; this digest is the anti-replay / anti-substitution binding.
+ *
+ * `connectorId` defaults to `""` — current callers have no separate connector
+ * instance id (the tool name is already connector-qualified, e.g.
+ * `gmail.send_issue`); the slot is reserved so a future caller can strengthen the
+ * binding without re-versioning the format.
+ */
+const CAP_TOKEN_DOMAIN = 'jak-shield:capability-action:v2';
+const SEP = '\0';
+
+export function hashArgsV2(input: {
+  tenantId: string;
+  toolName: string;
+  connectorId?: string;
+  args: unknown;
+}): string {
+  const data =
+    CAP_TOKEN_DOMAIN + SEP +
+    input.tenantId + SEP +
+    input.toolName + SEP +
+    (input.connectorId ?? '') + SEP +
+    stableStringify(input.args);
+  return createHash('sha256').update(data, 'utf8').digest('hex');
+}
+
+/** v1 args-binding (64-bit, NO domain separation) — retained ONLY for the opt-in
+ *  v1-accept migration window. Do NOT use for new tokens. */
+export function hashArgsV1(args: unknown): string {
+  return createHash('sha256').update(stableStringify(args)).digest('hex').slice(0, 16);
 }
 
 function stableStringify(v: unknown): string {
@@ -116,6 +158,7 @@ function stableStringify(v: unknown): string {
 }
 
 export interface CapabilityClaims {
+  v: number;
   tid: string;
   tn: string;
   ah: string;
@@ -128,6 +171,7 @@ export interface CapabilityClaims {
 export interface IssueCapabilityInput {
   tenantId: string;
   toolName: string;
+  connectorId?: string;
   args: unknown;
   ttlSeconds?: number;
 }
@@ -136,9 +180,10 @@ export function issueCapability(input: IssueCapabilityInput): string {
   const header = { alg: 'HS256', typ: 'JKS-CAP' };
   const now = Math.floor(Date.now() / 1000);
   const claims: CapabilityClaims = {
+    v: 2,
     tid: input.tenantId,
     tn: input.toolName,
-    ah: hashArgs(input.args),
+    ah: hashArgsV2({ tenantId: input.tenantId, toolName: input.toolName, connectorId: input.connectorId, args: input.args }),
     jti: `cap_${randomBytes(8).toString('hex')}`,
     exp: now + (input.ttlSeconds ?? DEFAULT_TTL_SEC),
     iat: now,
@@ -158,7 +203,7 @@ export interface VerifyResult {
 
 export async function verifyCapability(
   token: string,
-  expected: { tenantId: string; toolName: string; args: unknown },
+  expected: { tenantId: string; toolName: string; connectorId?: string; args: unknown },
 ): Promise<VerifyResult> {
   const parts = token.split('.');
   if (parts.length !== 3) return { ok: false, reason: 'malformed token' };
@@ -176,7 +221,31 @@ export async function verifyCapability(
     if (claims.exp <= now) return { ok: false, reason: 'expired' };
     if (claims.tid !== expected.tenantId) return { ok: false, reason: 'tenant mismatch' };
     if (claims.tn !== expected.toolName) return { ok: false, reason: 'tool mismatch' };
-    if (claims.ah !== hashArgs(expected.args)) return { ok: false, reason: 'args mismatch' };
+    // Stage 2 item 5 — versioned args binding. v2 (current) uses the full-width
+    // domain-separated digest. A v1 token (no `v` claim, or v<2) is REJECTED by
+    // default so old tokens are never silently reinterpreted under the new
+    // (stronger) binding — "do not silently reinterpret old tokens".
+    // `JAK_SHIELD_CAP_TOKEN_ACCEPT_V1=1` opts into a SHORT migration window: the
+    // 60s token TTL bounds it to one rolling deploy, during which v1 tokens are
+    // verified with the legacy 64-bit (non-domain-separated) digest. The HMAC
+    // signature already verified above (over the actual header.payload), so this
+    // is a policy/version check, not a forgery check.
+    const version = claims.v ?? 1;
+    if (version >= 2) {
+      if (
+        claims.ah !==
+        hashArgsV2({ tenantId: expected.tenantId, toolName: expected.toolName, connectorId: expected.connectorId, args: expected.args })
+      ) {
+        return { ok: false, reason: 'args mismatch' };
+      }
+    } else {
+      if (process.env.JAK_SHIELD_CAP_TOKEN_ACCEPT_V1 !== '1') {
+        return { ok: false, reason: 'unsupported token version (v1); set JAK_SHIELD_CAP_TOKEN_ACCEPT_V1=1 during migration' };
+      }
+      if (claims.ah !== hashArgsV1(expected.args)) {
+        return { ok: false, reason: 'args mismatch' };
+      }
+    }
     // Atomic single-use burn (review item 8): the store is the single source of
     // truth — exactly one of N concurrent callers wins (returns true); a replay
     // or a token burned before a restart returns false → 'already used'. This
@@ -240,4 +309,32 @@ export function assertCapabilityPolicyReady(): void {
         'high-entropy secret, or set JAK_SHIELD_ENFORCE_CAP_TOKENS=0 to explicitly opt out of enforcement.',
     );
   }
+}
+
+/**
+ * TEST ONLY — mint a legacy v1 token (64-bit `ah`, no `v` claim) to exercise
+ * the v1-reject / v1-accept migration window in `verifyCapability`. NOT for
+ * production use: new tokens are always v2 (full-width, domain-separated).
+ */
+export function __issueCapabilityV1ForTests(input: {
+  tenantId: string;
+  toolName: string;
+  args: unknown;
+  ttlSeconds?: number;
+}): string {
+  const header = { alg: 'HS256', typ: 'JKS-CAP' };
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    tid: input.tenantId,
+    tn: input.toolName,
+    ah: hashArgsV1(input.args),
+    jti: `cap_${randomBytes(8).toString('hex')}`,
+    exp: now + (input.ttlSeconds ?? DEFAULT_TTL_SEC),
+    iat: now,
+    iss: ISSUER,
+  };
+  const headerEnc = b64url(JSON.stringify(header));
+  const payloadEnc = b64url(JSON.stringify(claims));
+  const sig = createHmac('sha256', SECRET()).update(`${headerEnc}.${payloadEnc}`).digest();
+  return `${headerEnc}.${payloadEnc}.${b64url(sig)}`;
 }
