@@ -9,10 +9,17 @@ const exec = promisify(execFile);
 // Review item 11 — `cat` removed from the DEFAULT allowlist: it is the classic
 // file-exfiltration primitive (`cat /etc/passwd`, `cat /proc/self/environ`).
 // Operators who genuinely need it can restore it via SHIELD_SHELL_ALLOWLIST.
-const ALLOWLIST = (process.env.SHIELD_SHELL_ALLOWLIST ?? 'echo,ls,pwd,whoami,hostname,date,uptime,df,du,uname')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
+// Read at EXECUTE time (not module load), matching `shellEnabled()` below, so a
+// profile/env change takes effect without a restart and is unit-testable
+// per-test (a module-load const would freeze the list at first import and
+// ignore a later SHIELD_SHELL_ALLOWLIST).
+const DEFAULT_ALLOWLIST = 'echo,ls,pwd,whoami,hostname,date,uptime,df,du,uname';
+function getAllowlist(): string[] {
+  return (process.env.SHIELD_SHELL_ALLOWLIST ?? DEFAULT_ALLOWLIST)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 const TIMEOUT_MS = Number(process.env.SHIELD_SHELL_TIMEOUT_MS ?? 10_000);
 
@@ -32,6 +39,38 @@ function shellEnabled(): boolean {
 // the cwd is FORCED (a caller-supplied cwd is still rejected); when unset the
 // process cwd is inherited. The connector NEVER honours a caller-supplied cwd.
 const SANDBOX_CWD = process.env.SHIELD_SHELL_SANDBOX_CWD || undefined;
+
+// Review item H7 — pass a MINIMAL allowlisted env to the child process so a
+// connector child can never read the parent's secrets. The parent (API / MCP /
+// CLI) holds JAK_SHIELD_*_SECRET, DATABASE_URL, third-party API keys, tokens,
+// etc. in its own process.env. execFile inherits the FULL parent env by
+// default, so an operator who extends SHIELD_SHELL_ALLOWLIST to include a
+// command that prints its own environment (`env`, `printenv`, `python -c
+// 'import os;print(os.environ)'`, `node -e '...'`) would let an agent dump
+// every secret the parent holds. A DENYLIST of secret-bearing names is
+// unsafe — it would miss a future name (`SUPABASE_KEY`, `OPENAI_API_KEY`, …).
+// So INHERIT AN ALLOWLIST instead: only a fixed set of non-secret,
+// execution-required vars (PATH / locale / temp / home / Windows system
+// roots) are copied from process.env. Everything else is dropped. The default
+// allowlist (echo/ls/pwd/…) needs none of these, but PATH/locale/TZ keep
+// operator-extended tools usable; the rest are the minimum Windows needs to
+// spawn at all. Operators who need a richer (non-secret) env must extend this
+// list in code — there is deliberately no env-var passthrough, because that
+// would be a one-line secret-leak footgun.
+const INHERITED_ENV_VARS = [
+  'PATH', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'SystemDrive',
+  'TEMP', 'TMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'SHELL',
+  'COMSPEC', 'PATHEXT',
+];
+
+function buildSandboxEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of INHERITED_ENV_VARS) {
+    const v = process.env[name];
+    if (v !== undefined) env[name] = v;
+  }
+  return env;
+}
 
 const METACHAR_RE = /[;&|`$<>]/;
 // Absolute path (unix `/`, windows drive `C:\`, UNC `\\`) or a `..` path
@@ -68,8 +107,8 @@ const runTool: ConnectorTool = {
       return { success: false, error: 'Caller-supplied working directory is not permitted' };
     }
 
-    if (!ALLOWLIST.includes(cmd)) {
-      return { success: false, error: `Command '${cmd}' is not on the allowlist (${ALLOWLIST.join(', ')})` };
+    if (!getAllowlist().includes(cmd)) {
+      return { success: false, error: `Command '${cmd}' is not on the allowlist (${getAllowlist().join(', ')})` };
     }
     const bad = argv.find((a) => isUnsafeArg(a));
     if (bad !== undefined) {
@@ -85,6 +124,7 @@ const runTool: ConnectorTool = {
       const { stdout, stderr } = await exec(cmd, argv, {
         timeout: TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
+        env: buildSandboxEnv(),
         ...(SANDBOX_CWD ? { cwd: SANDBOX_CWD } : {}),
       });
       return { success: true, data: stderr ? `${stdout}\n--stderr--\n${stderr}` : stdout };
