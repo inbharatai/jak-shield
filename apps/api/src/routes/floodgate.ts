@@ -19,8 +19,9 @@ import { getAuditLogger } from '@jak-shield/audit-log';
  * Floodgate / security-level control plane.
  *
  *   GET  /status   — current level, lock status, reason, recent blocked calls,
- *                    signed audit trail + signature validity. (auth-optional so
- *                    the dashboard + local mode both work.)
+ *                    signed audit trail + signature validity. Authentication is
+ *                    required; desktop-local keeps working through the explicit
+ *                    SHIELD_AUTH_OPTIONAL local identity.
  *   POST /level    — set the security level (any authenticated operator+).
  *                    Reason >=8 chars required to enter/exit floodgate.
  *   POST /close    — EMERGENCY close the floodgate (any authenticated user —
@@ -31,8 +32,8 @@ import { getAuditLogger } from '@jak-shield/audit-log';
  *   GET  /audit    — signed floodgate audit trail + signature validity.
  */
 export const floodgateRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/status', async (req) => {
-    const tenantId = req.auth?.tenantId ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+  app.get('/status', { preHandler: [resolveAuth] }, async (req) => {
+    const tenantId = req.auth!.tenantId;
     // P0-7: read the per-tenant posture (override else inherited base) so a
     // tenant that closed ITS floodgate sees ITS lock status, not the base's.
     const status = getFloodgateStatus(tenantId);
@@ -147,13 +148,13 @@ export const floodgateRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get('/blocked', async (req) => {
-    const tenantId = req.auth?.tenantId ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+  app.get('/blocked', { preHandler: [resolveAuth] }, async (req) => {
+    const tenantId = req.auth!.tenantId;
     return { blocked_calls: getRecentBlockedCalls(tenantId), count: getFloodgateStatus(tenantId).blockedCallCount };
   });
 
-  app.get('/audit', async (req) => {
-    const tenantId = req.auth?.tenantId ?? process.env.SHIELD_DEFAULT_TENANT_ID ?? 'local';
+  app.get('/audit', { preHandler: [resolveAuth] }, async (req) => {
+    const tenantId = req.auth!.tenantId;
     const verify = verifyFloodgateAuditTrail(tenantId);
     return {
       audit_trail: getFloodgateAuditTrail(tenantId),
