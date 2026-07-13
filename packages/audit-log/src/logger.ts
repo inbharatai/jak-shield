@@ -37,6 +37,14 @@ export class AuditLogger {
   private readonly lastHashByTenant = new Map<string, string>();
   private readonly hydrated = new Set<string>();
   private readonly hydrating = new Map<string, Promise<void>>();
+  /**
+   * Tail promise for each tenant's write lane. Hash calculation and sink
+   * persistence must be one serialized operation: without this lane, two
+   * concurrent calls can read the same chain head and create sibling entries
+   * with the same `prevHash`, permanently forking the durable audit chain.
+   * Different tenants retain independent lanes and can write concurrently.
+   */
+  private readonly writeTailByTenant = new Map<string, Promise<void>>();
   private readonly failClosed: boolean;
 
   constructor(private readonly sink: AuditSink = new ConsoleAuditSink(), opts: AuditLoggerOptions = {}) {
@@ -72,6 +80,21 @@ export class AuditLogger {
     return p;
   }
 
+  /** Run one hash-and-write operation after the tenant's previous operation. */
+  private serializeTenantWrite<T>(tenantId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.writeTailByTenant.get(tenantId) ?? Promise.resolve();
+    // The lane must remain usable after either a fail-open or fail-closed error.
+    const result = previous.catch(() => undefined).then(operation);
+    const tail = result.then(() => undefined, () => undefined);
+    this.writeTailByTenant.set(tenantId, tail);
+    void tail.then(() => {
+      if (this.writeTailByTenant.get(tenantId) === tail) {
+        this.writeTailByTenant.delete(tenantId);
+      }
+    });
+    return result;
+  }
+
   /** Explicitly seed a tenant's chain head (eager boot hydration). */
   async hydrateTenantChain(tenantId: string): Promise<void> {
     await this.ensureHydrated(tenantId);
@@ -83,39 +106,41 @@ export class AuditLogger {
     // call can opt into fail-closed; it cannot weaken a fail-closed logger.
     const failClosed = this.failClosed || opts.failClosed === true;
 
-    await this.ensureHydrated(tenantId);
+    return this.serializeTenantWrite(tenantId, async () => {
+      await this.ensureHydrated(tenantId);
 
-    const base: AuditEntry = {
-      id: newAuditId(),
-      tenantId,
-      userId: input.userId,
-      agentId: input.agentId,
-      action: input.action,
-      severity: input.severity ?? AuditSeverity.INFO,
-      resource: input.resource,
-      details: redactJsonForPersistence(input.details ?? {}) as Record<string, unknown>,
-      timestamp: new Date().toISOString(),
-    };
-    // P1-10: stamp the entry with the tamper-evident hash chain before it
-    // reaches the sink. `hash` = HMAC over the canonical entry + prevHash
-    // (the per-tenant chain head, or genesis for the tenant's first entry).
-    const prevHash = this.lastHashByTenant.get(tenantId) ?? AUDIT_CHAIN_GENESIS;
-    const chained = hashAuditEntry(base as AuditChainEntry, prevHash);
-    const entry: AuditEntry = { ...base, prevHash: chained.prevHash, hash: chained.hash };
-    try {
-      await this.sink.write(entry);
-      // Advance ONLY this tenant's chain head, and only on a successful write
-      // (a failed write must not advance the chain — the next entry would link
-      // to a hash the sink never persisted).
-      this.lastHashByTenant.set(tenantId, chained.hash);
-    } catch (err) {
-      // Fail-closed callers see the throw; fail-open callers (default) keep the
-      // old contract: log to stderr and do not break the calling path.
-      if (failClosed) throw err;
-      // eslint-disable-next-line no-console
-      console.error('[audit-log] sink.write failed', err);
-    }
-    return entry;
+      const base: AuditEntry = {
+        id: newAuditId(),
+        tenantId,
+        userId: input.userId,
+        agentId: input.agentId,
+        action: input.action,
+        severity: input.severity ?? AuditSeverity.INFO,
+        resource: input.resource,
+        details: redactJsonForPersistence(input.details ?? {}) as Record<string, unknown>,
+        timestamp: new Date().toISOString(),
+      };
+      // P1-10: stamp the entry with the tamper-evident hash chain before it
+      // reaches the sink. `hash` = HMAC over the canonical entry + prevHash
+      // (the per-tenant chain head, or genesis for the tenant's first entry).
+      const prevHash = this.lastHashByTenant.get(tenantId) ?? AUDIT_CHAIN_GENESIS;
+      const chained = hashAuditEntry(base as AuditChainEntry, prevHash);
+      const entry: AuditEntry = { ...base, prevHash: chained.prevHash, hash: chained.hash };
+      try {
+        await this.sink.write(entry);
+        // Advance ONLY this tenant's chain head, and only on a successful write
+        // (a failed write must not advance the chain — the next entry would link
+        // to a hash the sink never persisted).
+        this.lastHashByTenant.set(tenantId, chained.hash);
+      } catch (err) {
+        // Fail-closed callers see the throw; fail-open callers (default) keep the
+        // old contract: log to stderr and do not break the calling path.
+        if (failClosed) throw err;
+        // eslint-disable-next-line no-console
+        console.error('[audit-log] sink.write failed', err);
+      }
+      return entry;
+    });
   }
 
   async query(filter: AuditQueryFilter): Promise<AuditEntry[]> {
