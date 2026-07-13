@@ -1,0 +1,131 @@
+name: Release MCP bundle (.mcpb) with SLSA provenance
+
+# WHY THIS EXISTS — OpenSSF Scorecard Signed-Releases is capped at 8 today
+# because the published .mcpb artifacts carry a post-release sigstore
+# attestation (a signature) but NO SLSA build provenance (*.intoto.jsonl).
+# A signature says "this artifact exists and was signed"; SLSA provenance says
+# "this artifact was built from THIS source by THIS CI workflow". Scorecard
+# awards 10 only when each release in its trailing window carries an
+# *.intoto.jsonl provenance file.
+#
+# SLSA build provenance can ONLY be generated DURING a CI build — it cannot be
+# back-filled onto releases that were built locally (the existing v0.1.0–v0.5.0
+# .mcpb files were built on a developer machine; attest-existing-releases.yml
+# honestly attests only their post-release integrity, NOT build provenance).
+# This workflow builds the .mcpb IN CI from source and generates SLSA3
+# provenance in the same run, attaching both to the release.
+#
+# Honest scoring note: this raises Signed-Releases toward 10 ONLY as CI-built
+# releases accumulate and age the local-built ones out of Scorecard's trailing
+# 5-release window. It does not retroactively provenance v0.1.0–v0.5.0.
+#
+# Least privilege: top-level contents: read; the build job elevates to
+# contents: write only to create the release + upload the artifact, and the
+# provenance job needs id-token: write (OIDC for Sigstore) + contents: write
+# (to attach *.intoto.jsonl) + actions: read (SLSA generator internals). Every
+# third-party action is pinned to an immutable commit SHA with a version
+# comment. Dependabot keeps the pins current through reviewed PRs.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to (re)build + attach SLSA provenance to (e.g. v0.6.0)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-mcpb-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build .mcpb from source + create release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      hashes: ${{ steps.subjects.outputs.hashes }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Resolve release tag
+        id: tag
+        run: echo "tag=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tagged source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ steps.tag.outputs.tag }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Install pnpm 9.15.4
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.4 --activate
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # @prisma/client is a transitive build dep via @jak-shield/approval-gateway;
+      # esbuild inlines it into the bundle, so the Prisma client must exist first.
+      - name: Generate Prisma client
+        run: pnpm --filter @jak-shield/approval-gateway prisma generate
+
+      # Build all workspaces to dist so esbuild resolves @jak-shield/* workspace
+      # dependencies from their built exports (the .mcpb bundle imports them).
+      - name: Build all workspaces
+        run: pnpm build
+
+      - name: Build .mcpb bundle (esbuild, cross-platform — uses `zip` on Linux)
+        run: pnpm package:claude-desktop
+
+      - name: Locate built .mcpb + compute SLSA subjects
+        id: subjects
+        run: |
+          set -euo pipefail
+          mcpb="$(ls packaging/claude-desktop/jak-shield-*.mcpb)"
+          test -s "$mcpb"
+          echo "Found $mcpb ($(wc -c < "$mcpb") bytes)"
+          # SLSA generic generator expects base64(sha256sum <subject>).
+          cd "$(dirname "$mcpb")"
+          hashes="$(sha256sum "$(basename "$mcpb")" | base64 -w0)"
+          echo "hashes=$hashes" >> "$GITHUB_OUTPUT"
+
+      - name: Create release if missing + upload .mcpb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+          else
+            gh release create "$TAG" \
+              --generate-notes \
+              --title "$TAG — MCP bundle (CI-built, SLSA-provenanced)" \
+              --notes "Built in CI from source by release-mcpb.yml. SLSA build provenance (*.intoto.jsonl) is attached by the provenance job. This is genuine build provenance generated during the CI build — it attests the artifact was built from this source by this workflow."
+          fi
+          gh release upload "$TAG" packaging/claude-desktop/jak-shield-*.mcpb --clobber
+
+  provenance:
+    name: Generate + attach SLSA build provenance (*.intoto.jsonl)
+    needs: [build]
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
+    with:
+      base64-subjects: "${{ needs.build.outputs.hashes }}"
+      upload-assets: true
+      upload-tag-name: ${{ needs.build.outputs.tag }}
