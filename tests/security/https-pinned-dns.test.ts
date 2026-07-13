@@ -20,7 +20,7 @@ function installSuccessfulRequest(): { captured: Array<Record<string, unknown>> 
     request.write = vi.fn();
     request.destroy = vi.fn((error?: Error) => request.emit('error', error));
     request.end = () => {
-      const response = Readable.from(['ok']) as Readable & {
+      const response = Readable.from([Buffer.from('ok')]) as Readable & {
         statusCode?: number;
         statusMessage?: string;
         headers?: Record<string, string>;
