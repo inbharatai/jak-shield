@@ -171,6 +171,7 @@ function classifyIPv6(ip: string): AddrClass {
     if (a === '::1' || a === '::') return 'loopback';
     if (a.startsWith('fc') || a.startsWith('fd')) return 'private';
     if (a.startsWith('fe8') || a.startsWith('fe9') || a.startsWith('fea') || a.startsWith('feb')) return 'linkLocal';
+    if (a.startsWith('ff')) return 'reserved'; // IPv6 multicast ff00::/8
     return 'public';
   }
   // ::1 loopback
@@ -186,6 +187,8 @@ function classifyIPv6(ip: string): AddrClass {
   if (groups[0]!.startsWith('fc') || groups[0]!.startsWith('fd')) return 'private';
   // link-local fe80::/10
   if (groups[0]!.startsWith('fe8') || groups[0]!.startsWith('fe9') || groups[0]!.startsWith('fea') || groups[0]!.startsWith('feb')) return 'linkLocal';
+  // IPv6 multicast ff00::/8 is never a valid public unicast egress target.
+  if (groups[0]!.startsWith('ff')) return 'reserved';
   return 'public';
 }
 
