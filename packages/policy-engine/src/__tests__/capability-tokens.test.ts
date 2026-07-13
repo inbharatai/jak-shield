@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import {
-  hashArgs,
+  hashArgsV1,
+  hashArgsV2,
   issueCapability,
   verifyCapability,
   resetTokenConsumptionStore,
@@ -65,9 +66,16 @@ describe('capability tokens', () => {
     expect(v.ok).toBe(false);
   });
 
-  test('hashArgs is stable across key order', () => {
-    const a = hashArgs({ a: 1, b: 2 });
-    const b = hashArgs({ b: 2, a: 1 });
-    expect(a).toBe(b);
+  test('args hash is stable across key order (v1 + v2 canonicalize)', () => {
+    // The args-binding digest must canonicalize object key order so the same
+    // logical args hash identically regardless of serialization order. Both
+    // the legacy v1 (64-bit, non-domain-separated) and the current v2
+    // (256-bit, domain-separated) digests canonicalize via stableStringify.
+    const v1a = hashArgsV1({ a: 1, b: 2 });
+    const v1b = hashArgsV1({ b: 2, a: 1 });
+    expect(v1a).toBe(v1b);
+    const v2a = hashArgsV2({ tenantId: 't1', toolName: 'x', args: { a: 1, b: 2 } });
+    const v2b = hashArgsV2({ tenantId: 't1', toolName: 'x', args: { b: 2, a: 1 } });
+    expect(v2a).toBe(v2b);
   });
 });
