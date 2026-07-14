@@ -37,8 +37,9 @@ import {
 } from '@jak-shield/risk-detectors';
 import type { ArtifactRef, PolicyMode, RiskCase, RegistryProvider, Watchlists, RiskCaseReview } from '@jak-shield/risk-detectors';
 import { verifyRiskCaseSignature } from '@jak-shield/core';
+import { UserRole } from '@jak-shield/shared';
 import { renderRiskReportPdf } from '../report-pdf.js';
-import { optionalAuth, resolveAuth } from '../middleware/auth.js';
+import { optionalAuth, resolveAuth, requireRoleAtLeast } from '../middleware/auth.js';
 
 const EMPTY_WATCHLISTS: Watchlists = { trustedVendors: [], blockedDomains: [], suspiciousPaymentAccounts: [] };
 
@@ -122,8 +123,14 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
     return resolvePolicyMode(mode);
   });
 
-  /** POST /api/risk/policy-mode — body: { mode }. Set + persist the active mode. */
-  app.post('/policy-mode', { preHandler: optionalAuth }, async (req, reply) => {
+  /**
+   * POST /api/risk/policy-mode — body: { mode }. Set + persist the active mode.
+   * Control-plane mutation: gated to OPERATOR+ (TENANT_ADMIN). Reads stay open
+   * to any authenticated caller; only operators/admins may change the policy
+   * mode for the tenant. Desktop-local is unaffected: its local identity
+   * defaults to TENANT_ADMIN. (P4-2)
+   */
+  app.post('/policy-mode', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.OPERATOR)] }, async (req, reply) => {
     const body = (req.body ?? {}) as { mode?: PolicyMode };
     if (!body.mode || !POLICY_MODES.includes(body.mode)) {
       return reply.code(400).send({ error: 'mode must be one of general|procurement|regulated|strict' });
@@ -135,8 +142,11 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
   /** GET /api/risk/watchlists — current watchlists (per-tenant when authed). */
   app.get('/watchlists', { preHandler: optionalAuth }, async (req) => loadTenantWatchlists(tenantOf(req)));
 
-  /** POST /api/risk/watchlists — body: { list, values }. Add entries to a list. */
-  app.post('/watchlists', { preHandler: optionalAuth }, async (req, reply) => {
+  /**
+   * POST /api/risk/watchlists — body: { list, values }. Add entries to a list.
+   * Control-plane mutation: gated to OPERATOR+ (TENANT_ADMIN). (P4-2)
+   */
+  app.post('/watchlists', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.OPERATOR)] }, async (req, reply) => {
     const body = (req.body ?? {}) as { list?: keyof Watchlists; values?: string[] };
     if (!body.list || !WATCHLIST_KEYS.includes(body.list)) {
       return reply.code(400).send({ error: 'list must be trustedVendors|blockedDomains|suspiciousPaymentAccounts' });
@@ -153,8 +163,11 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true, list: body.list, current: merged };
   });
 
-  /** PUT /api/risk/watchlists — body: { list, values }. Replace a list. */
-  app.put('/watchlists', { preHandler: optionalAuth }, async (req, reply) => {
+  /**
+   * PUT /api/risk/watchlists — body: { list, values }. Replace a list.
+   * Control-plane mutation: gated to OPERATOR+ (TENANT_ADMIN). (P4-2)
+   */
+  app.put('/watchlists', { preHandler: [resolveAuth, requireRoleAtLeast(UserRole.OPERATOR)] }, async (req, reply) => {
     const body = (req.body ?? {}) as { list?: keyof Watchlists; values?: string[] };
     if (!body.list || !WATCHLIST_KEYS.includes(body.list)) {
       return reply.code(400).send({ error: 'list must be trustedVendors|blockedDomains|suspiciousPaymentAccounts' });
