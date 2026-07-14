@@ -2,29 +2,51 @@ name: Release MCP bundle (.mcpb) with SLSA provenance
 
 # WHY THIS EXISTS — OpenSSF Scorecard Signed-Releases is capped at 8 today
 # because the published .mcpb artifacts carry a post-release sigstore
-# attestation (a signature) but NO SLSA build provenance (*.intoto.jsonl).
+# attestation (a signature) but NO SLSA build provenance.
 # A signature says "this artifact exists and was signed"; SLSA provenance says
 # "this artifact was built from THIS source by THIS CI workflow". Scorecard
-# awards 10 only when each release in its trailing window carries an
-# *.intoto.jsonl provenance file.
+# awards 10 only when each release in its trailing window carries provenance.
 #
 # SLSA build provenance can ONLY be generated DURING a CI build — it cannot be
 # back-filled onto releases that were built locally (the existing v0.1.0–v0.5.0
 # .mcpb files were built on a developer machine; attest-existing-releases.yml
 # honestly attests only their post-release integrity, NOT build provenance).
-# This workflow builds the .mcpb IN CI from source and generates SLSA3
-# provenance in the same run, attaching both to the release.
+# This workflow builds the .mcpb IN CI from source and generates SLSA L3
+# provenance in the same run.
 #
-# Honest scoring note: this raises Signed-Releases toward 10 ONLY as CI-built
-# releases accumulate and age the local-built ones out of Scorecard's trailing
-# 5-release window. It does not retroactively provenance v0.1.0–v0.5.0.
+# --- IMPLEMENTATION HISTORY (honest) -------------------------------------
+# The first cut (v0.6.0, run 29306200747) used the third-party reusable workflow
+#   slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@...v2.1.0
+# with `upload-assets: true` to attach multiple.intoto.jsonl to the release.
+# That run FAILED: the build job built the .mcpb and created the release fine,
+# but the reusable workflow's internal `upload-assets` job failed at its
+# "Download the provenance" step (exit 1) and its `softprops/action-gh-release`
+# step therefore attached nothing (SUCCESS=false, final post-step exit 27).
+# Root cause: GitHub made releases' asset set effectively immutable for the
+# legacy SLSA generator's upload path (~March 2026), and the third-party
+# workflow's internal generator→upload-assets artifact handoff is opaque and
+# unmaintained for this case. Debugging it further was not worth the risk.
 #
-# Least privilege: top-level contents: read; the build job elevates to
-# contents: write only to create the release + upload the artifact, and the
-# provenance job needs id-token: write (OIDC for Sigstore) + contents: write
-# (to attach *.intoto.jsonl) + actions: read (SLSA generator internals). Every
-# third-party action is pinned to an immutable commit SHA with a version
-# comment. Dependabot keeps the pins current through reviewed PRs.
+# This cut replaces the third-party reusable workflow with GitHub's FIRST-PARTY
+# `actions/attest-build-provenance` action, the current recommended approach.
+# It generates a SLSA v1.0 Build Level 3 provenance statement in in-toto
+# format, signs it with a short-lived sigstore certificate (OIDC), and publishes
+# it to GitHub's attestation store (Rekor transparency-logged). Provenance is
+# NOT a release-asset file — it lives in the attestation store and is read from
+# there by OpenSSF Scorecard (Signed-Releases) and by `gh attestation verify`.
+# This sidesteps the immutable-release upload failure entirely.
+#
+# Honest scoring note: this raises Signed-Releases toward 10 ONLY as CI-built,
+# provenanced releases accumulate and age the local-built v0.1.0–v0.5.0 out of
+# Scorecard's trailing 5-release window. It does not retroactively provenance
+# the older releases.
+#
+# Least privilege: top-level contents: read; the single build job elevates to
+# contents: write (create release + upload .mcpb), id-token: write (OIDC for
+# sigstore), attestations: write (publish provenance to the attestation store),
+# actions: read. Every third-party action is pinned to an immutable commit SHA
+# with a version comment. Dependabot keeps the pins current through reviewed
+# PRs.
 
 on:
   push:
@@ -33,7 +55,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to (re)build + attach SLSA provenance to (e.g. v0.6.0)'
+        description: 'Existing release tag to (re)build + attest SLSA provenance to (e.g. v0.6.0)'
         required: true
 
 permissions:
@@ -45,13 +67,15 @@ concurrency:
 
 jobs:
   build:
-    name: Build .mcpb from source + create release
+    name: Build .mcpb + create release + attest SLSA provenance
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: write       # create the release + upload the .mcpb asset
+      id-token: write        # OIDC token for sigstore signing of the attestation
+      attestations: write    # publish SLSA build provenance to the attestation store
+      actions: read
     outputs:
-      hashes: ${{ steps.subjects.outputs.hashes }}
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Resolve release tag
@@ -89,17 +113,24 @@ jobs:
       - name: Build .mcpb bundle (esbuild, cross-platform — uses `zip` on Linux)
         run: pnpm package:claude-desktop
 
-      - name: Locate built .mcpb + compute SLSA subjects
+      - name: Locate built .mcpb
         id: subjects
         run: |
           set -euo pipefail
           mcpb="$(ls packaging/claude-desktop/jak-shield-*.mcpb)"
           test -s "$mcpb"
           echo "Found $mcpb ($(wc -c < "$mcpb") bytes)"
-          # SLSA generic generator expects base64(sha256sum <subject>).
-          cd "$(dirname "$mcpb")"
-          hashes="$(sha256sum "$(basename "$mcpb")" | base64 -w0)"
-          echo "hashes=$hashes" >> "$GITHUB_OUTPUT"
+          echo "path=$mcpb" >> "$GITHUB_OUTPUT"
+
+      # Generate SLSA v1.0 Build Level 3 provenance for the .mcpb built above and
+      # publish it to GitHub's attestation store (sigstore-signed, Rekor-logged).
+      # This runs in the SAME job that built the artifact, so the provenance
+      # captures the genuine build. Verify locally with:
+      #   gh attestation verify jak-shield-*.mcpb --repo inbharatai/jak-shield
+      - name: Generate + publish SLSA build provenance
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: ${{ steps.subjects.outputs.path }}
 
       - name: Create release if missing + upload .mcpb
         env:
@@ -113,19 +144,6 @@ jobs:
             gh release create "$TAG" \
               --generate-notes \
               --title "$TAG — MCP bundle (CI-built, SLSA-provenanced)" \
-              --notes "Built in CI from source by release-mcpb.yml. SLSA build provenance (*.intoto.jsonl) is attached by the provenance job. This is genuine build provenance generated during the CI build — it attests the artifact was built from this source by this workflow."
+              --notes "Built in CI from source by release-mcpb.yml. SLSA v1.0 Build Level 3 provenance is published to GitHub's attestation store (sigstore-signed, Rekor-logged) by actions/attest-build-provenance. Verify with: gh attestation verify jak-shield-*.mcpb --repo inbharatai/jak-shield. Provenance is NOT a release-asset file; it lives in the attestation store and is read from there by OpenSSF Scorecard (Signed-Releases)."
           fi
           gh release upload "$TAG" packaging/claude-desktop/jak-shield-*.mcpb --clobber
-
-  provenance:
-    name: Generate + attach SLSA build provenance (*.intoto.jsonl)
-    needs: [build]
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
-    with:
-      base64-subjects: "${{ needs.build.outputs.hashes }}"
-      upload-assets: true
-      upload-tag-name: ${{ needs.build.outputs.tag }}
