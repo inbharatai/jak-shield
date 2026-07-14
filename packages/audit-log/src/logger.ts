@@ -4,6 +4,22 @@ import { redactJsonForPersistence } from '@jak-shield/dlp';
 import type { AuditEntry, AuditQueryFilter, AuditSink } from './sink.js';
 import { ConsoleAuditSink } from './sink.js';
 import { JsonFileAuditSink } from './file-sink.js';
+// Static ESM import. The previous code lazily `require('./prisma-sink.js')`
+// from inside getAuditLogger() when DATABASE_URL was set, but this package is
+// `"type": "module"` (ESM) — there is no CommonJS `require` at runtime, so that
+// call threw `ReferenceError: require is not defined` and crashed the API at
+// boot in every Postgres-backed deployment profile (self-hosted-single-tenant
+// and hosted-multi-tenant). A static import is ESM-safe and is the documented
+// fix. The eager-load trade-off this removes (the lazy require existed "so
+// console-only deployments don't pull in @prisma/client") is already moot:
+// @jak-shield/approval-gateway's barrel re-exports `getPrisma` from
+// `./client.js`, which top-level imports `@prisma/client`, so any consumer
+// that imports the approval gateway already loads @prisma/client. Note that
+// importing PrismaAuditSink does NOT construct a PrismaClient —
+// `getPrisma()` runs only when an instance is created, which happens only on
+// the DATABASE_URL branch below, so console-only deployments still pay no
+// Prisma *connection* cost.
+import { PrismaAuditSink } from './prisma-sink.js';
 
 export interface AuditLogInput {
   tenantId: string;
@@ -158,9 +174,9 @@ let defaultInstance: AuditLogger | null = null;
 export function getAuditLogger(): AuditLogger {
   if (defaultInstance) return defaultInstance;
   if (process.env.DATABASE_URL) {
-    // Lazy import so console-only deployments don't pull in @prisma/client.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { PrismaAuditSink } = require('./prisma-sink.js') as typeof import('./prisma-sink.js');
+    // ESM-safe: PrismaAuditSink is a static import (see top of file). The
+    // prior CommonJS `require()` here threw `ReferenceError: require is not
+    // defined` under ESM and crashed boot in every Postgres-backed profile.
     defaultInstance = new AuditLogger(new PrismaAuditSink());
   } else if (process.env.JAK_SHIELD_DATA_DIR) {
     const file = `${process.env.JAK_SHIELD_DATA_DIR}/audit.ndjson`;
@@ -173,4 +189,14 @@ export function getAuditLogger(): AuditLogger {
 
 export function setAuditLogger(logger: AuditLogger): void {
   defaultInstance = logger;
+}
+
+/**
+ * Test-only: clear the cached default logger so a test can re-exercise
+ * `getAuditLogger()` sink selection under a different environment without
+ * process reload. Not for production use — it intentionally drops the cached
+ * instance (and any in-memory chain head) the next selection rebuilds fresh.
+ */
+export function _resetDefaultLoggerForTests(): void {
+  defaultInstance = null;
 }

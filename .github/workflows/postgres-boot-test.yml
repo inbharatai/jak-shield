@@ -1,0 +1,127 @@
+name: Postgres Boot Test
+
+# Dedicated job that boots the COMPILED API against a real PostgreSQL service
+# under a production-like environment. This closes the CI gap that let the P0
+# `ReferenceError: require is not defined` boot blocker ship: the existing CI
+# built and unit-tested but never booted `apps/api` with DATABASE_URL set, so
+# the ESM-incompatible lazy `require('./prisma-sink.js')` in getAuditLogger()
+# was never exercised by CI.
+#
+# Proves, end-to-end, against a real Postgres (no mocks):
+#   1. the compiled API boots with DATABASE_URL (the previously-crashing path);
+#   2. an authenticated action emits an audit event;
+#   3. that event PERSISTS in PostgreSQL;
+#   4. the per-tenant audit CHAIN CONTINUES across a process restart.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-boot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: jakshield
+          POSTGRES_PASSWORD: jakshield
+          POSTGRES_DB: jakshield_boot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Clean database per run: a fresh service container per job. The local
+      # `jakshield_boot` DB is created by the postgres image POSTGRES_DB env.
+      DATABASE_URL: postgresql://jakshield:jakshield@localhost:5432/jakshield_boot
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Install pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.4 --activate
+
+      - name: Restore pnpm store
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @jak-shield/approval-gateway prisma generate
+
+      - name: Apply schema to the test database
+        # db push (no migrations dir in this repo) creates the tables on the
+        # fresh per-run Postgres. --accept-data-loss avoids any interactive
+        # prompt; --skip-generate because the client was generated above.
+        run: pnpm --filter @jak-shield/approval-gateway prisma db push --skip-generate --accept-data-loss
+
+      - name: Build (compiled application)
+        run: pnpm build
+
+      - name: Generate strong random signing secrets
+        # No fixed weak secrets are committed. Every secret is a fresh 256-bit
+        # random value scoped to this ephemeral job; nothing is reused or stored.
+        id: secrets
+        run: |
+          echo "jwt=$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
+          echo "cookie=$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
+          echo "decision=$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
+          echo "audit=$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
+          echo "field=$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
+
+      - name: Boot compiled API against PostgreSQL + prove durable audit + restart continuity
+        # Runs the real compiled app (apps/api/dist/server.js) — not an in-process
+        # import — against the real Postgres service. The test itself enforces a
+        # hard timeout and fails loudly if the API output contains the P0
+        # `require is not defined` signature.
+        env:
+          NODE_ENV: production
+          SHIELD_DEPLOYMENT_PROFILE: self-hosted-single-tenant
+          SHIELD_API_HOST: 127.0.0.1
+          SHIELD_API_PORT: '4100'
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+          JAK_SHIELD_JWT_SECRET: ${{ steps.secrets.outputs.jwt }}
+          JAK_SHIELD_COOKIE_SECRET: ${{ steps.secrets.outputs.cookie }}
+          JAK_SHIELD_DECISION_HMAC: ${{ steps.secrets.outputs.decision }}
+          JAK_SHIELD_AUDIT_HMAC: ${{ steps.secrets.outputs.audit }}
+          JAK_SHIELD_FIELD_KEY: ${{ steps.secrets.outputs.field }}
+          BOOT_TEST_CLEANUP: '0' # ephemeral DB; no cleanup needed
+          BOOT_TEST_LOG: postgres-boot.log
+        run: node packages/approval-gateway/scripts/postgres-boot.mjs
+
+      - name: Upload API boot logs
+        if: always()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: postgres-boot-log
+          path: postgres-boot.log
+          if-no-files-found: ignore
