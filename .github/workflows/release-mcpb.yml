@@ -128,9 +128,34 @@ jobs:
       # captures the genuine build. Verify locally with:
       #   gh attestation verify jak-shield-*.mcpb --repo inbharatai/jak-shield
       - name: Generate + publish SLSA build provenance
+        id: provenance
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
         with:
           subject-path: ${{ steps.subjects.outputs.path }}
+
+      # ALSO attach the sigstore bundle as a RELEASE ASSET (<subject>.sigstore.json).
+      # The attestation-store provenance above is genuine SLSA L3 (verifiable via
+      # `gh attestation verify`), but OpenSSF Scorecard's Signed-Releases check scans
+      # release ASSETS for signature/provenance files — it does NOT (as of v5.3.0)
+      # read the attestation store for this check. Without a release-asset signature
+      # file, the CI-built release is invisible to Signed-Releases and the score
+      # drops. Copying the same sigstore bundle to a release asset satisfies both:
+      # the attestation store (SLSA L3, gh attestation verify) AND the Scorecard
+      # asset scan (Signed-Releases). This mirrors the working pattern in
+      # attest-existing-releases.yml (which uses `gh release upload --clobber`,
+      # NOT the legacy softprops action that broke against immutable releases).
+      - name: Attach sigstore bundle as release asset (.sigstore.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SUBJECT_PATH: ${{ steps.subjects.outputs.path }}
+          BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          asset="${SUBJECT_PATH}.sigstore.json"
+          cp "$BUNDLE_PATH" "$asset"
+          jq -e . "$asset" >/dev/null
+          gh release upload "$TAG" "$asset" --clobber
 
       - name: Create release if missing + upload .mcpb
         env:
@@ -144,6 +169,6 @@ jobs:
             gh release create "$TAG" \
               --generate-notes \
               --title "$TAG — MCP bundle (CI-built, SLSA-provenanced)" \
-              --notes "Built in CI from source by release-mcpb.yml. SLSA v1.0 Build Level 3 provenance is published to GitHub's attestation store (sigstore-signed, Rekor-logged) by actions/attest-build-provenance. Verify with: gh attestation verify jak-shield-*.mcpb --repo inbharatai/jak-shield. Provenance is NOT a release-asset file; it lives in the attestation store and is read from there by OpenSSF Scorecard (Signed-Releases)."
+              --notes "Built in CI from source by release-mcpb.yml. SLSA v1.0 Build Level 3 build provenance (https://slsa.dev/provenance/v1) is published to GitHub's attestation store by actions/attest-build-provenance (verify: gh attestation verify jak-shield-*.mcpb --repo inbharatai/jak-shield) AND the sigstore bundle is attached as a release asset (<subject>.sigstore.json) so OpenSSF Scorecard Signed-Releases can detect it."
           fi
           gh release upload "$TAG" packaging/claude-desktop/jak-shield-*.mcpb --clobber
