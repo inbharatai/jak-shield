@@ -118,6 +118,19 @@ model AuditLogEntry {
   @@index([tenantId, severity])
   @@index([tenantId, timestamp])
   @@index([resource])
+  // Cross-process integrity (audit-chain item 4): two processes that hydrate
+  // the same tenant head and both write an entry with that head as `prevHash`
+  // would silently FORK the durable chain — each becomes the next entry's
+  // prevHash and the two branches diverge forever. The in-process
+  // serializeTenantWrite lane only serializes within one process; it cannot
+  // prevent a second process from racing the same head. A UNIQUE constraint on
+  // (tenantId, prevHash) makes the SECOND writer fail at the DB layer
+  // (Prisma P2002), which the sink surfaces as AuditChainConflictError; the
+  // logger then re-hydrates the tenant head (now the first writer's entry) and
+  // re-links the entry onto the single canonical chain. prevHash is non-null in
+  // practice (the logger stamps every entry with the head or genesis), so this
+  // constraint is effective for every real write.
+  @@unique([tenantId, prevHash])
 }
 
 model PolicyRule {

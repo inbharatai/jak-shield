@@ -1,6 +1,22 @@
 import { getPrisma } from '@jak-shield/approval-gateway';
-import type { AuditEntry, AuditQueryFilter, AuditSink } from './sink.js';
+import { AuditChainConflictError, type AuditEntry, type AuditQueryFilter, type AuditSink } from './sink.js';
 import type { AuditAction, AuditSeverity } from '@jak-shield/shared';
+
+/**
+ * True for a Prisma unique-constraint violation on the audit entry create. We
+ * duck-type on `code === 'P2002'` rather than importing `@prisma/client`'s
+ * `PrismaClientKnownRequestError` so this package keeps no direct Prisma type
+ * dependency (it already lazily pulls Prisma via the approval gateway). P2002
+ * is the stable, documented code Prisma throws for a UNIQUE violation.
+ */
+function isPrismaUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code: unknown }).code === 'P2002'
+  );
+}
 
 export class PrismaAuditSink implements AuditSink {
   private prisma = getPrisma();
@@ -13,25 +29,40 @@ export class PrismaAuditSink implements AuditSink {
       create: { id: entry.tenantId, name: entry.tenantId },
       update: {},
     });
-    await this.prisma.auditLogEntry.create({
-      data: {
-        id: entry.id,
-        tenantId: entry.tenantId,
-        userId: entry.userId,
-        agentId: entry.agentId,
-        action: entry.action,
-        severity: entry.severity,
-        resource: entry.resource,
-        details: entry.details as object,
-        timestamp: new Date(entry.timestamp),
-        // Review item 12 — persist the tamper-evident chain link + HMAC so the
-        // chain survives a restart and can be re-hydrated by lastEntryForTenant.
-        // (Previously the logger computed these but the sink dropped them, so the
-        // hosted chain reset to genesis on every restart.)
-        prevHash: entry.prevHash,
-        hash: entry.hash,
-      },
-    });
+    try {
+      await this.prisma.auditLogEntry.create({
+        data: {
+          id: entry.id,
+          tenantId: entry.tenantId,
+          userId: entry.userId,
+          agentId: entry.agentId,
+          action: entry.action,
+          severity: entry.severity,
+          resource: entry.resource,
+          details: entry.details as object,
+          timestamp: new Date(entry.timestamp),
+          // Review item 12 — persist the tamper-evident chain link + HMAC so the
+          // chain survives a restart and can be re-hydrated by lastEntryForTenant.
+          // (Previously the logger computed these but the sink dropped them, so the
+          // hosted chain reset to genesis on every restart.)
+          prevHash: entry.prevHash,
+          hash: entry.hash,
+        },
+      });
+    } catch (err) {
+      // Cross-process chain-fork detection (audit-chain item 4): the
+      // @@unique([tenantId, prevHash]) constraint rejects a second writer that
+      // raced the same head. Surface it as the retryable conflict so the logger
+      // re-hydrates the head and re-links this entry onto the canonical chain.
+      // Any other error (connection, disk, etc.) propagates unchanged and
+      // follows the configured fail-open / fail-closed policy.
+      if (isPrismaUniqueViolation(err)) {
+        throw new AuditChainConflictError(
+          `audit chain conflict for tenant ${entry.tenantId}: prevHash ${entry.prevHash} already committed by another writer`,
+        );
+      }
+      throw err;
+    }
   }
 
   async query(filter: AuditQueryFilter): Promise<AuditEntry[]> {
