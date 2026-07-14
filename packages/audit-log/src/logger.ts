@@ -2,7 +2,7 @@ import { AuditAction, AuditSeverity } from '@jak-shield/shared';
 import { newAuditId, hashAuditEntry, AUDIT_CHAIN_GENESIS, verifyAuditChainEntries, type AuditChainEntry } from '@jak-shield/core';
 import { redactJsonForPersistence } from '@jak-shield/dlp';
 import type { AuditEntry, AuditQueryFilter, AuditSink } from './sink.js';
-import { ConsoleAuditSink } from './sink.js';
+import { AuditChainConflictError, ConsoleAuditSink } from './sink.js';
 import { JsonFileAuditSink } from './file-sink.js';
 // Static ESM import. The previous code lazily `require('./prisma-sink.js')`
 // from inside getAuditLogger() when DATABASE_URL was set, but this package is
@@ -125,6 +125,11 @@ export class AuditLogger {
     return this.serializeTenantWrite(tenantId, async () => {
       await this.ensureHydrated(tenantId);
 
+      // `base` is the immutable content of this audit event — id, timestamp and
+      // the redacted details are fixed for the event regardless of how many
+      // conflict retries it takes to land on the canonical chain. Only the chain
+      // link (prevHash) and the derived HMAC (hash) change across retries, both
+      // recomputed from the re-hydrated tenant head below.
       const base: AuditEntry = {
         id: newAuditId(),
         tenantId,
@@ -136,26 +141,54 @@ export class AuditLogger {
         details: redactJsonForPersistence(input.details ?? {}) as Record<string, unknown>,
         timestamp: new Date().toISOString(),
       };
-      // P1-10: stamp the entry with the tamper-evident hash chain before it
-      // reaches the sink. `hash` = HMAC over the canonical entry + prevHash
-      // (the per-tenant chain head, or genesis for the tenant's first entry).
-      const prevHash = this.lastHashByTenant.get(tenantId) ?? AUDIT_CHAIN_GENESIS;
-      const chained = hashAuditEntry(base as AuditChainEntry, prevHash);
-      const entry: AuditEntry = { ...base, prevHash: chained.prevHash, hash: chained.hash };
-      try {
-        await this.sink.write(entry);
-        // Advance ONLY this tenant's chain head, and only on a successful write
-        // (a failed write must not advance the chain — the next entry would link
-        // to a hash the sink never persisted).
-        this.lastHashByTenant.set(tenantId, chained.hash);
-      } catch (err) {
-        // Fail-closed callers see the throw; fail-open callers (default) keep the
-        // old contract: log to stderr and do not break the calling path.
-        if (failClosed) throw err;
-        // eslint-disable-next-line no-console
-        console.error('[audit-log] sink.write failed', err);
+
+      // Cross-process chain-fork recovery (audit-chain item 4). Within this
+      // process the serializeTenantWrite lane serializes hash+write so two
+      // concurrent calls never race the SAME head. But a SECOND process can
+      // hydrate the same head and commit first; the sink's
+      // @@unique([tenantId, prevHash]) then rejects our write as a fork
+      // (AuditChainConflictError). We recover by re-hydrating the tenant head
+      // (now the winner's entry), recomputing this entry's prevHash/hash onto
+      // the canonical chain, and retrying. Bounded retries: under sustained
+      // contention from N processes each retry re-links onto the new head; if we
+      // cannot land within CHAIN_CONFLICT_MAX_RETRIES attempts the chain is
+      // genuinely contended and we follow the configured failure policy rather
+      // than spinning forever. The id is reused across retries because a P2002
+      // is atomic — the rejected row is never persisted, so the id stays free.
+      const CHAIN_CONFLICT_MAX_RETRIES = 8;
+      for (let attempt = 0; ; attempt++) {
+        // P1-10: stamp the entry with the tamper-evident hash chain before it
+        // reaches the sink. `hash` = HMAC over the canonical entry + prevHash
+        // (the per-tenant chain head, or genesis for the tenant's first entry).
+        const prevHash = this.lastHashByTenant.get(tenantId) ?? AUDIT_CHAIN_GENESIS;
+        const chained = hashAuditEntry(base as AuditChainEntry, prevHash);
+        const entry: AuditEntry = { ...base, prevHash: chained.prevHash, hash: chained.hash };
+        try {
+          await this.sink.write(entry);
+          // Advance ONLY this tenant's chain head, and only on a successful write
+          // (a failed write must not advance the chain — the next entry would link
+          // to a hash the sink never persisted).
+          this.lastHashByTenant.set(tenantId, chained.hash);
+          return entry;
+        } catch (err) {
+          if (err instanceof AuditChainConflictError && attempt < CHAIN_CONFLICT_MAX_RETRIES) {
+            // Another writer committed this head first. Re-hydrate from the sink
+            // (lastEntryForTenant → the winner's entry) so the next attempt links
+            // onto the single canonical chain instead of forking again.
+            this.hydrated.delete(tenantId);
+            await this.ensureHydrated(tenantId);
+            continue;
+          }
+          // Fail-closed callers see the throw; fail-open callers (default) keep the
+          // old contract: log to stderr and do not break the calling path. This
+          // branch also covers a conflict that exhausted retries — treated as a
+          // normal write failure rather than a silent fork.
+          if (failClosed) throw err;
+          // eslint-disable-next-line no-console
+          console.error('[audit-log] sink.write failed', err);
+          return entry;
+        }
       }
-      return entry;
     });
   }
 

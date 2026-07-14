@@ -38,6 +38,26 @@ export interface AuditQueryFilter {
   limit?: number;
 }
 
+/**
+ * Raised by a sink when an entry could not be persisted because another writer
+ * already advanced the chain with the same `(tenantId, prevHash)` — i.e. a
+ * cross-process chain fork was detected at the storage layer (unique
+ * constraint on `AuditLogEntry.(tenantId, prevHash)`, surfaced as Prisma
+ * `P2002`). The logger treats this as retryable: it re-hydrates the tenant head
+ * from the sink (now pointing at the winning writer's entry), recomputes this
+ * entry's `prevHash`/`hash` onto the canonical chain, and retries the write.
+ * This is the ONLY error a sink SHOULD throw for which the logger retries;
+ * every other sink failure follows the configured fail-open / fail-closed
+ * policy. A sink whose backing store has no cross-process uniqueness guarantee
+ * (e.g. ConsoleAuditSink, JsonFileAuditSink) never needs to throw this.
+ */
+export class AuditChainConflictError extends Error {
+  constructor(message = 'audit chain conflict: another writer advanced the chain first') {
+    super(message);
+    this.name = 'AuditChainConflictError';
+  }
+}
+
 const log = createLogger('audit-log:console-sink');
 
 export class ConsoleAuditSink implements AuditSink {
