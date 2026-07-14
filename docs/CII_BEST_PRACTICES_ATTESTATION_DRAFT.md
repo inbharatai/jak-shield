@@ -13,15 +13,17 @@ badge. The goal of this draft is to make submission a *review* task, not a resea
 
 ## How Scorecard uses this
 
-- No badge → `CII-Best-Practices` score **0** (current state, aggregate 7.4).
-- "in_progress" tier → score **5** → aggregate ≈ 7.7.
+- No badge → `CII-Best-Practices` score **0** (current state, aggregate **7.5** as measured on `main` @ `01e9b0d`, 2026-07-14).
+- "in_progress" tier → score **5** → aggregate ≈ 7.7–7.9.
 - "passing" tier → score **10** → aggregate ≈ 8.0.
 - "silver"/"gold" → also **10** (no further scorecard gain).
 
-Reaching OpenSSF ≥ 8.0 honestly needs **at least "in_progress"** (ideally "passing"). The
-remaining 8.0 levers (re-enabling a real second approver for Branch-Protection/Code-Review,
-repo age > 90d for Maintained, SLSA-provenanced releases aging out v0.1.0–v0.5.0 for
-Signed-Releases) are tracked separately.
+Reaching OpenSSF ≥ 8.0 honestly needs **at least "in_progress"** (ideally "passing"), combined
+with re-enabling a real second approver (Branch-Protection/Code-Review). The remaining >9 levers
+(repo age > 90d for Maintained, a second unaffiliated contributor org for Contributors, a
+completed independent pentest for CII "passing", and SLSA-provenanced releases aging out the
+locally-built v0.1.0–v0.5.0 for Signed-Releases → 10) are all time-/org-/human-gated owner
+actions, not code. **> 9 is not honestly reachable this session.**
 
 ---
 
