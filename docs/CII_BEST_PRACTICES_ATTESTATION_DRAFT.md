@@ -83,7 +83,7 @@ Status legend: ✅ Met · ⚠️ Partial / Verify · ❌ Unmet · N/A
 | Q4 | Test suite covers most code + branches | ⚠️ Verify | High coverage but not measured branch-%; run a coverage report and state the number honestly. Mark Met if ≥50% branches (CII SHOULD threshold) is true, else Partial. |
 | Q5 | Static code analysis on every change | ✅ | `eslint --max-warnings=0` in CI + CodeQL (`codeql.yml`, security-extended) — Scorecard SAST=9 |
 | Q6 | Dynamic code analysis (fuzzing) | ✅ | Property-based tests detected by Scorecard (Fuzzing=10): `tests/security/property-redaction.test.ts` (fast-check) |
-| Q7 | All released code signed / verifiable provenance | ⚠️ Partial | v0.1.0/v0.3.0/v0.5.0 have sigstore attestations; **v0.6.0 has SLSA build provenance** (`*.intoto.jsonl` via `release-mcpb.yml`). Mark Partial until every release in the trailing window carries provenance (ages out over future releases). |
+| Q7 | All released code signed / verifiable provenance | ⚠️ Partial | v0.1.0/v0.3.0/v0.5.0 have sigstore attestations; **v0.6.0 has SLSA L3 build provenance** (`https://slsa.dev/provenance/v1`) published to GitHub's attestation store by `release-mcpb.yml` via the first-party `actions/attest-build-provenance` action (verify: `gh attestation verify jak-shield-0.6.0.mcpb --repo inbharatai/jak-shield`). Mark Partial until every release in the trailing window carries provenance (ages out over future releases). |
 
 ### Security
 

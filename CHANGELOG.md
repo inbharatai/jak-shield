@@ -22,7 +22,7 @@ No changes yet.
 - **SSRF** — HTTPS fetches pinned to validated DNS addresses (#60); IPv6 multicast SSRF targets blocked (#57).
 
 ### Supply chain
-- **SLSA build-provenance release workflow** (#75) — `release-mcpb.yml` builds the `.mcpb` in CI from source and generates + attaches SLSA3 provenance (`*.intoto.jsonl`) to each new release, so `Signed-Releases` rises from 8 toward 10 as CI-built releases accumulate (provenance is generated during the CI build; it is not back-filled onto the locally-built v0.1.0–v0.5.0).
+- **SLSA build-provenance release workflow** (#75, superseded by #79) — `release-mcpb.yml` builds the `.mcpb` in CI from source and publishes SLSA v1.0 Build Level 3 provenance (`https://slsa.dev/provenance/v1`) to GitHub's attestation store, so `Signed-Releases` rises from 8 toward 10 as CI-built releases accumulate (provenance is generated during the CI build; it is not back-filled onto the locally-built v0.1.0–v0.5.0). The original #75 used the third-party `slsa-framework` reusable workflow to attach a `*.intoto.jsonl` release asset; that failed against GitHub's immutable releases (~March 2026) on the v0.6.0 run, and #79 replaced it with the first-party `actions/attest-build-provenance@v4.1.1` action (attestation store, sigstore-signed, Rekor-logged). Verify with `gh attestation verify jak-shield-<version>.mcpb --repo inbharatai/jak-shield`.
 
 ## [0.5.0] — 2026-07-06
 
