@@ -1,6 +1,6 @@
 {
   "name": "@jak-shield/desktop",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "author": "Uni Guru Technologies LLP",
   "description": "JAK Shield desktop shell — local antivirus-style app: tray, dashboard, approval popups, onboarding.",

@@ -57,7 +57,7 @@ export default function JakShieldLanding() {
           </a>
         </div>
         <p className="release-status">
-          <strong>Current release:</strong> v0.5.0 engine · Windows early-tester build in progress · No cloud account required
+          <strong>Current release:</strong> v0.6.0 engine · Windows early-tester build in progress · No cloud account required
         </p>
       </section>
 

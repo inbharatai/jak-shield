@@ -1,6 +1,6 @@
 {
   "name": "@jak-shield/extension",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "JAK Shield browser extension (Manifest V3) — a client surface that scans URLs + page text via the JAK Shield API and badges/blocks navigations by signed verdict.",

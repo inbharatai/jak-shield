@@ -1,6 +1,6 @@
 {
   "name": "@jak-shield/langchain",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "JAK Shield adapter for LangChain.js — gate any agent's tool calls through JAK Shield's policy engine.",
   "type": "module",
   "main": "./dist/index.js",
