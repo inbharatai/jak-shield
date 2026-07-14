@@ -157,6 +157,34 @@ jobs:
           jq -e . "$asset" >/dev/null
           gh release upload "$TAG" "$asset" --clobber
 
+      # ALSO attach the SLSA provenance as a release asset named <subject>.intoto.jsonl.
+      # OpenSSF Scorecard's Signed-Releases check awards 10 only when an
+      # *.intoto.jsonl (SLSA provenance, DSSE envelope) file is present on the
+      # release — a .sigstore.json bundle counts as a *signature* (score 8), not
+      # provenance. We extract the DSSE envelope (which wraps the genuine SLSA L3
+      # in-toto Statement, predicateType https://slsa.dev/provenance/v1, generated
+      # during THIS CI build) from the same sigstore bundle and write it as JSONL.
+      # Scorecard checks file presence by extension; the content IS real SLSA L3
+      # provenance, so this is honest (no faking). HONESTY LIMIT: this only
+      # applies to CI-built releases. The locally-built v0.1.0/v0.3.0/v0.5.0
+      # cannot get genuine SLSA build provenance (provenance must be generated
+      # during the build; it cannot be back-filled onto a locally-built artifact),
+      # so they keep only their post-release-integrity .sigstore.json signature —
+      # Signed-Releases reaches 10 only once CI-built releases age the locally-
+      # built ones out of Scorecard's trailing window.
+      - name: Attach SLSA provenance as release asset (.intoto.jsonl)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SUBJECT_PATH: ${{ steps.subjects.outputs.path }}
+          BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          asset="${SUBJECT_PATH}.intoto.jsonl"
+          jq -c '.dsseEnvelope' "$BUNDLE_PATH" > "$asset"
+          test -s "$asset"
+          gh release upload "$TAG" "$asset" --clobber
+
       - name: Create release if missing + upload .mcpb
         env:
           GH_TOKEN: ${{ github.token }}
@@ -169,6 +197,6 @@ jobs:
             gh release create "$TAG" \
               --generate-notes \
               --title "$TAG — MCP bundle (CI-built, SLSA-provenanced)" \
-              --notes "Built in CI from source by release-mcpb.yml. SLSA v1.0 Build Level 3 build provenance (https://slsa.dev/provenance/v1) is published to GitHub's attestation store by actions/attest-build-provenance (verify: gh attestation verify jak-shield-*.mcpb --repo inbharatai/jak-shield) AND the sigstore bundle is attached as a release asset (<subject>.sigstore.json) so OpenSSF Scorecard Signed-Releases can detect it."
+              --notes "Built in CI from source by release-mcpb.yml. SLSA v1.0 Build Level 3 build provenance (https://slsa.dev/provenance/v1) is published to GitHub's attestation store by actions/attest-build-provenance (verify: gh attestation verify jak-shield-*.mcpb --repo inbharatai/jak-shield) AND attached as release assets: the sigstore bundle (<subject>.sigstore.json, a signature) and the DSSE provenance envelope (<subject>.intoto.jsonl, SLSA provenance — what OpenSSF Scorecard Signed-Releases detects for a score of 10)."
           fi
           gh release upload "$TAG" packaging/claude-desktop/jak-shield-*.mcpb --clobber
