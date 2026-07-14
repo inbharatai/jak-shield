@@ -8,7 +8,7 @@ import type {
 } from '@jak-shield/shared';
 import type { RiskFinding } from '@jak-shield/risk-detectors';
 import { allowDecision, approvalDecision, blockDecision, isHardBlock, redactDecision, signDecision } from '@jak-shield/core';
-import { detectPIIDeep } from '@jak-shield/dlp';
+import { detectPIIDeep, redactSecrets } from '@jak-shield/dlp';
 import { detectInjectionV2, detectOffensiveCyberRequest } from '@jak-shield/prompt-shield';
 import {
   anomalyCounter,
@@ -421,8 +421,19 @@ function decideInner(req: ToolCallRequest, options: DecideOptions = {}): PolicyD
       }
       aggregateRisk = Math.max(aggregateRisk, Math.max(...scan.findings.map((f) => f.confidence)));
       const compliance = tagCompliance({ toolName: req.toolName, args: req.args, piiFindings: scan.findings });
+      // P13-1: also redact SECRETS from the response-side redactedArgs. `scan.redacted`
+      // comes from detectPIIDeep, which redacts PII ONLY — so a secret co-occurring
+      // with PII (e.g. an AWS access key in the same field as an email address)
+      // survived in the REDACT decision returned to the HTTP client and forwarded
+      // to the tool, even though the persisted audit copy (redactJsonForPersistence)
+      // and the MCP adapter already redact both. We redact secrets ON TOP of the
+      // v2-PII-redacted object (not via scanAndRedactObject) so we keep detectPIIDeep's
+      // v2 PII coverage, which is strictly broader than the v1 detector scanAndRedact
+      // uses — switching to scanAndRedactObject would regress PII redaction here.
+      // Adding secret redaction on top is strictly more redaction with no regression.
+      const redactedArgs = redactSecretsDeep(scan.redacted);
       const piiDecision = redactDecision(
-        scan.redacted,
+        redactedArgs,
         `PII redacted from input (${scan.findings.length} finding${scan.findings.length === 1 ? '' : 's'}: ${[...new Set(scan.findings.map((f) => f.type))].join(', ')})`,
         'dlp-input-redact',
       );
@@ -578,3 +589,35 @@ function upgradeWithClassifier(
 
 export type { PolicyRule };
 export { ALL_RULES, ComplianceTag };
+
+/**
+ * P13-1: walk a (PII-already-redacted) args object and redact SECRETS from every
+ * string leaf using the shared `redactSecrets` detector (AWS keys, AWS secret
+ * access keys, OpenAI/Google/GitHub/Slack tokens, private keys, password=…
+ * assignments, etc.). PII redaction is left to the caller's v2 detector; this
+ * helper adds the secret layer the response-side `redactedArgs` was missing.
+ *
+ * Mirrors the traversal shape of `scanAndRedactObject` (objects + arrays, with
+ * the prototype-pollution keys skipped) but applies secrets-only redaction so
+ * it composes cleanly on top of a PII-redacted input without re-running PII.
+ */
+function redactSecretsDeep(input: unknown): Record<string, unknown> {
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') return redactSecrets(value);
+    if (Array.isArray(value)) return value.map((v) => walk(v));
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (FORBIDDEN_KEYS.has(k)) continue;
+        out[k] = walk(v);
+      }
+      return out;
+    }
+    return value;
+  };
+  const walked = walk(input);
+  return (walked && typeof walked === 'object' && !Array.isArray(walked)
+    ? walked
+    : {}) as Record<string, unknown>;
+}
