@@ -12,7 +12,7 @@ JAK Shield evaluates tool calls before execution, redacts sensitive data, requir
 > **Release status: Ready for controlled early testing.**
 > The Windows NSIS installer has been built and checksum-verified in GitHub Actions, but the complete install → onboarding → restart → autostart → uninstall-and-restore journey has **not** yet been completed on a clean Windows VM. The installer is currently **unsigned**, so Windows SmartScreen may warn. JAK Shield is a strong open-source security-engine foundation; it is **not** a production-secure hosted gateway. See [Security boundaries and limitations](#security-boundaries-and-limitations).
 
-`v0.5.0` · Open source (MIT) · MCP stdio + MCP HTTP · REST API · Local-first · Windows early-tester build
+`v0.6.0` · Open source (MIT) · MCP stdio + MCP HTTP · REST API · Local-first · Windows early-tester build
 
 ---
 
@@ -303,7 +303,7 @@ See [Desktop installer status](#desktop-installer-status). The installer is an u
 | Windows NSIS installer | Built + checksum-verified in GitHub Actions (unsigned); see [Desktop installer status](#desktop-installer-status) |
 | `npm install -g @jak-shield/mcp-server` | **Prepared for publishing, not yet published** — the package is configured for public npm but no version is currently on the registry |
 | Smithery one-click | **Prepared, not yet listed** — `smithery.yaml` and a `.mcpb` manifest exist; the Smithery listing is not verified live |
-| `.mcpb` double-click install | A `packaging/claude-desktop/jak-shield-0.5.0.mcpb` bundle exists in-tree; verify against your client before relying on it |
+| `.mcpb` double-click install | The `.mcpb` is built in CI from source on each release (`release-mcpb.yml`) with SLSA build provenance (`*.intoto.jsonl`) attached — download from the release page. A legacy in-tree `packaging/claude-desktop/jak-shield-0.5.0.mcpb` convenience copy predates CI builds |
 
 Do not present npm/Smithery as currently installable until they are published and verified.
 
@@ -401,7 +401,7 @@ Compact release-status box (the full build report lives in `apps/desktop/release
 |---|---|
 | Workflow | `Package (Windows NSIS)` on `windows-latest` |
 | Successful run | ID **28876079371** (2026-07-07), source commit `6b6fe0c` |
-| Installer file | `JAK Shield Setup 0.5.0.exe` |
+| Installer file | `JAK Shield Setup 0.6.0.exe` |
 | Size | 158,648,649 bytes (~158 MB) |
 | SHA-256 | `40714F5718172503A9F11996451EE6F3EF5DAC594950A1AB452D01924A94FF3E` |
 | Electron | ^43 · Portable Node bundled: v22.23.1 |

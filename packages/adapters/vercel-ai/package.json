@@ -1,6 +1,6 @@
 {
   "name": "@jak-shield/vercel-ai",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "JAK Shield adapter for the Vercel AI SDK. Wraps shield tools as `tool()` definitions and exposes a gate() wrapper for existing tools.",
   "type": "module",
   "main": "./dist/index.js",

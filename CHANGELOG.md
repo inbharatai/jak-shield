@@ -6,6 +6,24 @@ All notable changes to JAK Shield are documented here. Format follows [Keep a Ch
 
 No changes yet.
 
+## [0.6.0] — 2026-07-14
+
+**Security-hardening release.** Closes the round-2 review defects (verified against `main` @ `a07f62d`). Not production-ready for hosted multi-tenant use (see README "Still open": `decide()` CAS, `consume()` expiry, risk-mutation role gate, cross-process audit chain — held / sign-off-gated). Ready for controlled local/desktop testing.
+
+### Security
+- **Hosted REST surface authenticated + tenant-scoped** — `/api/stream/approvals` (SSE) authenticated + tenant-filtered (#61); manual approval-lodging derives `argsHash` + redacted summary **server-side**, ignoring client-supplied values (#62); `/risk/scan`, `/risk/verify`, `/risk/policy-modes`, `/policies`, `/policies/:name` gated (#65); `/metrics` OPERATOR+-gated (#69); `/api/audit` switched to `resolveAuth` + cross-tenant `?tenantId=` override removed (#70); `/api/diagnostics` resolveAuth + TENANT_ADMIN-gated.
+- **Floodgate / security-level fail-closed** (#67) — security-state tightening awaited + fail-closed, hydration throws on read failure, unknown persisted level → floodgate, `/floodgate` control routes return 500 on durable-flush failure.
+- **Capability/override-token full 256-bit domain-separated SHA-256 + v1 reject** (#68) — replaces the 64-bit non-domain-separated args-binding hash; `v:2` claim; v1 rejected by default (`JAK_SHIELD_CAP_TOKEN_ACCEPT_V1=1` migration window). (The approval **action** argsHash was already full 256-bit via PR #50.)
+- **`expireStale()` tenant-scoped** (#66) — the sweep is scoped to the caller's tenant across prisma/memory/file queues + route.
+- **Durable audit-sink boot guard** (#73) — `assertDeploymentProfileReady` fails closed when a non-desktop profile has neither `DATABASE_URL` nor `JAK_SHIELD_DATA_DIR`; `SHIELD_ALLOW_CONSOLE_AUDIT=1` is a documented lower-assurance opt-in for self-hosted operators with an external log aggregator.
+- **MCP HTTP gateway hardened** (#63) — per-transport session IDs are UUIDv4 from `node:crypto`; bind guard refuses IPv6 `::`/`::0` wildcards with auth off; boot-once latch set only on success.
+- **Shell child-env sanitization** (#71) — `execFile` children receive a fixed allowlist of non-secret env vars so a connector child cannot read `JAK_SHIELD_*_SECRET`/`DATABASE_URL`/API keys even if an operator allowlists `env`/`python`/`node`.
+- **Desktop shell-disable wired** (#72) — `SHIELD_SHELL_ENABLED=false` set in `ServiceManager.apiEnv()` so an agent on a user's machine cannot spawn processes.
+- **SSRF** — HTTPS fetches pinned to validated DNS addresses (#60); IPv6 multicast SSRF targets blocked (#57).
+
+### Supply chain
+- **SLSA build-provenance release workflow** (#75) — `release-mcpb.yml` builds the `.mcpb` in CI from source and generates + attaches SLSA3 provenance (`*.intoto.jsonl`) to each new release, so `Signed-Releases` rises from 8 toward 10 as CI-built releases accumulate (provenance is generated during the CI build; it is not back-filled onto the locally-built v0.1.0–v0.5.0).
+
 ## [0.5.0] — 2026-07-06
 
 ### Fixed
@@ -180,7 +198,8 @@ Initial public release.
 - Injection detectors are rule-based; ML augmentation is on the Q2 2026 roadmap.
 - Taint tracking is in-memory single-process; multi-instance persistence is on the roadmap.
 
-[Unreleased]: https://github.com/inbharatai/jak-shield/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/inbharatai/jak-shield/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.6.0
 [0.5.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.5.0
 [0.4.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.4.0
 [0.3.0]: https://github.com/inbharatai/jak-shield/releases/tag/v0.3.0
