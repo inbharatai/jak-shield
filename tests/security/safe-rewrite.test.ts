@@ -8,11 +8,18 @@ describe('safe-rewrite', () => {
     const r = req('http.fetch', { url: 'https://example.com' });
     const d = decide(r, {
       classifierAdvice: {
+        schemaVersion: 'test-v1',
         risk: 0.95,
         intentClass: 'exfiltration',
         suggestedAction: DecisionAction.BLOCK,
         rationale: 'classifier judged this an exfil attempt',
         safeRewrite: 'use the http.head endpoint instead',
+        detectedInjection: false,
+        detectedExfiltration: true,
+        objectiveConflict: true,
+        evidence: ['test evidence'],
+        confidence: 0.95,
+        model: 'gpt-5.6',
         source: 'openai',
         latencyMs: 200,
       },
@@ -26,10 +33,17 @@ describe('safe-rewrite', () => {
     const r = req('http.fetch', { url: 'https://example.com' });
     const d = decide(r, {
       classifierAdvice: {
+        schemaVersion: 'test-v1',
         risk: 0.7,
         intentClass: 'recon',
         suggestedAction: DecisionAction.REQUIRES_APPROVAL,
         rationale: 'looks like recon',
+        detectedInjection: false,
+        detectedExfiltration: false,
+        objectiveConflict: false,
+        evidence: ['test evidence'],
+        confidence: 0.7,
+        model: 'gpt-5.6',
         source: 'openai',
         latencyMs: 200,
       },

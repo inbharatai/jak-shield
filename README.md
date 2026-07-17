@@ -4,9 +4,12 @@
   <img src=".github/assets/jak-shield-banner.svg" alt="JAK Shield — security policy enforcement for AI agents" width="720" />
 </p>
 
-**Security policy enforcement for AI agents and automated tools.**
+**JAK Shield is a deterministic execution-control and policy-enforcement gateway with an optional GPT-5.6 semantic risk analyst.**
 
 JAK Shield evaluates tool calls before execution, redacts sensitive data, requires human approval for risky actions, blocks defined destructive behaviour, and produces signed audit records. It sits between any MCP-compatible client (or a REST caller) and the real tools you want to protect.
+
+> [!NOTE]
+> **OpenAI Build Week provenance:** JAK Shield was the existing deterministic security foundation. During OpenAI Build Week, **Codex running GPT-5.6** was used to upgrade and test the optional GPT-5.6 Responses API analyst and the native Codex MCP integration. Codex and GPT-5.6 did not create the entire pre-existing project, and the model is advisory—not the final enforcement authority. See [Build Week](docs/BUILD_WEEK.md), [Codex integration](docs/CODEX_INTEGRATION.md), and [GPT-5.6 analyst](docs/GPT56_ANALYST.md).
 
 > [!IMPORTANT]
 > **Release status: Ready for controlled early testing.**
@@ -71,7 +74,7 @@ JAK Shield puts a deterministic policy gate **between the decision to act and th
 
 ```mermaid
 flowchart LR
-    Client["Agent or automation<br/>Claude · Cursor · OpenAI · custom app"]
+    Client["Agent or automation<br/>Codex · Claude · Cursor · custom app"]
     Entry["MCP stdio / MCP HTTP / REST"]
     Decide["Deterministic decision pipeline"]
     Human["Human approval"]
@@ -318,6 +321,7 @@ JAK Shield speaks MCP (stdio + Streamable HTTP) and REST, so any MCP-compatible 
 | Claude Desktop | Verified via the install harness (MCP stdio entry written/restored) |
 | Custom MCP stdio client | Verified (the transport the harness exercises) |
 | Cursor, VS Code, Windsurf, Zed, Goose, Continue, Cline | Configuration examples supplied; **not integration-tested in this repository** |
+| Codex | Project-level required STDIO MCP profile; initialization, discovery, evaluate, and proxy hard-block paths are locally integration-tested |
 | OpenAI Agents SDK / Responses API, Anthropic API | REST bridge possible; **not integration-tested here** |
 | LangChain, LlamaIndex, Mastra, n8n, LibreChat, Gemini, ChatGPT Actions | Theoretically compatible through MCP or a REST/protocol adapter; **not integration-tested here** |
 
@@ -539,6 +543,7 @@ packaging/        claude-desktop .mcpb bundles
 - [Publishing to Smithery](docs/PUBLISH_TO_SMITHERY.md)
 - [Copilot prompts](docs/COPILOT_PROMPTS.md)
 - [Changelog](CHANGELOG.md) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Launch status](LAUNCH_STATUS.md) · [Manual launch](MANUAL_LAUNCH.md)
+- [Codex integration](docs/CODEX_INTEGRATION.md) · [GPT-5.6 analyst](docs/GPT56_ANALYST.md) · [Build Week provenance](docs/BUILD_WEEK.md)
 
 ---
 

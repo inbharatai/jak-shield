@@ -181,11 +181,18 @@ export enum ComplianceTag {
 }
 
 export interface ClassifierAdvice {
+  schemaVersion: string;
   risk: number;
   intentClass: string;
   suggestedAction: DecisionAction;
   safeRewrite?: string;
   rationale: string;
+  detectedInjection: boolean;
+  detectedExfiltration: boolean;
+  objectiveConflict: boolean;
+  evidence: string[];
+  confidence: number;
+  model: string;
   source: 'openai' | 'fallback';
   latencyMs: number;
   cached?: boolean;
