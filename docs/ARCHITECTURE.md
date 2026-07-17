@@ -44,7 +44,7 @@ JAK Shield is an **MCP-native security gateway**. Every AI tool call crosses it 
 | `@jak-shield/dlp` | PII detector v2 (27 floor types incl. SSN, Aadhaar, CPF, NRIC, IBAN, IMEI, crypto wallets; + 4 NER-only types — PERSON_NAME, ORG_NAME, STREET_ADDRESS, MEDICAL_CONDITION — via the env-gated Presidio booster), 19 types carry checksum/format validators (Luhn, Verhoeff, mod-97, ABA, mod-11, NRIC, TFN, EIN-prefix, …), secrets detector, persistence redactor. |
 | `@jak-shield/prompt-shield` | Injection detector v2 (6 stages: standard, structural, unicode, encoding, spaced, multilingual). 80+ patterns across 13 non-English languages plus English + RAG poisoning + tool-name spoof + indirect injection + format-token attacks. |
 | `@jak-shield/policy-engine` | `decide()` orchestrator, deterministic rule set, RBAC, taint tracker (MinHash + n-gram), anomaly detector (EWMA + z-score + multi-window), attack-chain detector (19 patterns + data-flow), capability tokens, compliance signal detector. |
-| `@jak-shield/openai-classifier` | Optional OpenAI risk classifier with 1.5s timeout, 60s decision cache, graceful degrade. Advisory only — never overrides a hard block. |
+| `@jak-shield/openai-classifier` | Optional GPT-5.6 Responses API analyst with strict versioned output, pre-egress redaction, bounded timeout/cache, and graceful degradation. Advisory only—never overrides a hard block. |
 | `@jak-shield/audit-log` | Audit logger with console + Prisma sinks. Auto-redacts PII before writing. |
 | `@jak-shield/approval-gateway` | Prisma schema + in-memory and Postgres approval queues. |
 | `@jak-shield/auth` | Signup/login, JWT cookies, API keys (sha256-hashed), invitations, per-tenant encrypted credential vault. |

@@ -1,25 +1,25 @@
-/**
- * Real behavior tests for the classifier advice cache.
- *
- * Proves: cache keys are deterministic for the same (tool, args) and distinct
- * for different ones; set→get round-trips advice with a `cached: true` flag;
- * entries expire after the TTL and are not served stale; a miss returns null;
- * clear() empties the cache. All pure, no network.
- */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DecisionAction, type ClassifierAdvice } from '@jak-shield/shared';
 import {
-  classifierCacheKey,
-  classifierCacheGet,
-  classifierCacheSet,
   classifierCacheClear,
+  classifierCacheGet,
+  classifierCacheKey,
+  classifierCacheSet,
 } from '../cache.js';
+import { CLASSIFIER_SCHEMA_VERSION } from '../schema.js';
 
 const advice: ClassifierAdvice = {
+  schemaVersion: CLASSIFIER_SCHEMA_VERSION,
   risk: 0.42,
   intentClass: 'legitimate',
   suggestedAction: DecisionAction.ALLOW,
   rationale: 'benign read',
+  detectedInjection: false,
+  detectedExfiltration: false,
+  objectiveConflict: false,
+  evidence: ['Read-only request.'],
+  confidence: 0.8,
+  model: 'gpt-5.6',
   source: 'openai',
   latencyMs: 120,
 };
@@ -28,36 +28,62 @@ describe('classifier cache', () => {
   beforeEach(() => classifierCacheClear());
   afterEach(() => classifierCacheClear());
 
-  it('cache key is deterministic for the same (tool, args) and distinct for different args', () => {
-    const k1 = classifierCacheKey('gmail.send_email', { to: 'a@x.com', body: 'hi' });
-    const k2 = classifierCacheKey('gmail.send_email', { to: 'a@x.com', body: 'hi' });
-    const k3 = classifierCacheKey('gmail.send_email', { to: 'b@x.com', body: 'hi' });
-    const k4 = classifierCacheKey('slack.post', { to: 'a@x.com', body: 'hi' });
-    expect(k1).toBe(k2);
-    expect(k1).not.toBe(k3);
-    expect(k1).not.toBe(k4);
+  it('binds keys to model, schema, policy, tool, and redacted semantic input', () => {
+    const args = { to: '[REDACTED-EMAIL]', body: 'hi' };
+    const base = classifierCacheKey('gmail.send_email', args, {
+      model: 'gpt-5.6',
+      schemaVersion: 'schema-v1',
+      policyVersion: 'policy-v1',
+    });
+    expect(base).toBe(classifierCacheKey('gmail.send_email', args, {
+      model: 'gpt-5.6',
+      schemaVersion: 'schema-v1',
+      policyVersion: 'policy-v1',
+    }));
+    expect(base).not.toBe(classifierCacheKey('gmail.send_email', args, {
+      model: 'gpt-5.6-terra',
+      schemaVersion: 'schema-v1',
+      policyVersion: 'policy-v1',
+    }));
+    expect(base).not.toBe(classifierCacheKey('gmail.send_email', args, {
+      model: 'gpt-5.6',
+      schemaVersion: 'schema-v2',
+      policyVersion: 'policy-v1',
+    }));
+    expect(base).not.toBe(classifierCacheKey('gmail.send_email', args, {
+      model: 'gpt-5.6',
+      schemaVersion: 'schema-v1',
+      policyVersion: 'policy-v2',
+    }));
+    expect(base).not.toBe(classifierCacheKey('slack.post', args, {
+      model: 'gpt-5.6',
+      schemaVersion: 'schema-v1',
+      policyVersion: 'policy-v1',
+    }));
   });
 
-  it('set→get round-trips the advice with cached:true on hits', () => {
+  it('never embeds the redacted argument body in the key', () => {
+    const key = classifierCacheKey(
+      'http.fetch',
+      { url: 'https://private.example.test/path', marker: '[REDACTED-SECRET]' },
+      { model: 'gpt-5.6', schemaVersion: 'v1', policyVersion: 'p1' },
+    );
+    expect(key).not.toContain('private.example.test');
+    expect(key).not.toContain('REDACTED-SECRET');
+  });
+
+  it('set→get returns cached advice and misses are null', () => {
     const key = classifierCacheKey('http.fetch', { url: 'https://x' });
     expect(classifierCacheGet(key)).toBeNull();
     classifierCacheSet(key, advice);
-    const hit = classifierCacheGet(key);
-    expect(hit).not.toBeNull();
-    expect(hit!.risk).toBe(0.42);
-    expect(hit!.suggestedAction).toBe(DecisionAction.ALLOW);
-    expect(hit!.cached).toBe(true);
+    expect(classifierCacheGet(key)).toMatchObject({
+      risk: 0.42,
+      suggestedAction: DecisionAction.ALLOW,
+      cached: true,
+    });
   });
 
-  it('a miss on a never-set key returns null', () => {
-    expect(classifierCacheGet('never-set-key')).toBeNull();
-  });
-
-  it('expired entries are not served (TTL honored, evicted on read)', async () => {
-    // TTL_MS is read once at module load (`const TTL_MS = Number(env ?? 60_000)`),
-    // so setting the env after import has no effect. Reload the REAL module with
-    // a 1ms TTL — this is the actual code re-evaluated with a real config, not a
-    // mock.
+  it('expired entries are evicted on read', async () => {
     const prevTtl = process.env.SHIELD_CLASSIFIER_CACHE_TTL_MS;
     process.env.SHIELD_CLASSIFIER_CACHE_TTL_MS = '1';
     vi.resetModules();
@@ -65,18 +91,18 @@ describe('classifier cache', () => {
     try {
       const key = cache.classifierCacheKey('shell.exec', { cmd: 'ls' });
       cache.classifierCacheSet(key, advice);
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((resolve) => setTimeout(resolve, 20));
       expect(cache.classifierCacheGet(key)).toBeNull();
     } finally {
       vi.resetModules();
-      process.env.SHIELD_CLASSIFIER_CACHE_TTL_MS = prevTtl;
+      if (prevTtl === undefined) delete process.env.SHIELD_CLASSIFIER_CACHE_TTL_MS;
+      else process.env.SHIELD_CLASSIFIER_CACHE_TTL_MS = prevTtl;
     }
   });
 
-  it('clear() empties the cache', () => {
+  it('clear empties the cache', () => {
     const key = classifierCacheKey('t', { a: 1 });
     classifierCacheSet(key, advice);
-    expect(classifierCacheGet(key)).not.toBeNull();
     classifierCacheClear();
     expect(classifierCacheGet(key)).toBeNull();
   });

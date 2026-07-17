@@ -26,9 +26,11 @@ Recommended:
 
 | Variable | Purpose |
 |---|---|
-| `OPENAI_API_KEY` | Enables the AI risk classifier. System still works if unset. |
-| `OPENAI_MODEL` | Default `gpt-4o-mini`; pin to whatever your org uses. |
-| `OPENAI_TIMEOUT_MS` | Default 1500 — classifier abandoned past this. |
+| `JAK_SHIELD_GPT56_ANALYST` | Set `1` with an API key to enable the optional semantic analyst. Disabled by default. |
+| `OPENAI_API_KEY` | Analyst credential. Deterministic enforcement still works if unset. |
+| `OPENAI_MODEL` | Default `gpt-5.6`; there is no silent fallback model. |
+| `OPENAI_REASONING_EFFORT` | `low`, `medium`, or `high`; defaults to `high`. |
+| `OPENAI_TIMEOUT_MS` | Bounded analyst timeout; defaults to 10000 ms and caps at 60000 ms. |
 | `SHIELD_DASHBOARD_URL` | Public dashboard URL (used in invite emails). |
 | `SHIELD_CORPORATE_DOMAINS` | Comma-separated list of "internal" email domains. |
 | `SHIELD_MCP_REQUIRE_AUTH` | `1` (default) requires API key on the MCP gateway. Set `0` only for sandboxed dev. |

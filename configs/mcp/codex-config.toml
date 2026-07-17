@@ -1,0 +1,11 @@
+model = "gpt-5.6"
+model_reasoning_effort = "xhigh"
+
+[mcp_servers.jak_shield]
+command = "pnpm"
+args = ["mcp:stdio"]
+cwd = "."
+required = true
+startup_timeout_sec = 30
+tool_timeout_sec = 60
+env = { SHIELD_DEFAULT_TENANT_ID = "codex-sandbox", SHIELD_DEFAULT_USER_ID = "codex-judge", SHIELD_DEFAULT_USER_ROLE = "TENANT_ADMIN", JAK_SHIELD_GPT56_ANALYST = "0", SHIELD_RDAP_ENABLE = "0", SHIELD_CORPORATE_REGISTRY_ENABLE = "0" }
