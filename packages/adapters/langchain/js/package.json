@@ -16,11 +16,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
-    "@langchain/core": "^0.3.0",
+    "@langchain/core": "^1.2.3",
     "zod": "^3.23.0"
   },
   "devDependencies": {
-    "@langchain/core": "^0.3.0",
+    "@langchain/core": "^1.2.3",
     "typescript": "^5.7.3",
     "zod": "^3.23.8"
   },
