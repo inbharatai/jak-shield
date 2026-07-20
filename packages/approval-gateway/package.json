@@ -31,7 +31,7 @@
   "devDependencies": {
     "prisma": "^6.19.3",
     "typescript": "^5.7.3",
-    "vitest": "^3.2.6"
+    "vitest": "^4.1.10"
   },
   "license": "MIT",
   "author": {
