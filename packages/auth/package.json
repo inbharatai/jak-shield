@@ -20,11 +20,11 @@
     "@jak-shield/shared": "workspace:*",
     "@jak-shield/core": "workspace:*",
     "@jak-shield/approval-gateway": "workspace:*",
-    "bcryptjs": "^2.4.3",
+    "bcryptjs": "^3.0.3",
     "jsonwebtoken": "^9.0.2"
   },
   "devDependencies": {
-    "@types/bcryptjs": "^2.4.6",
+    "@types/bcryptjs": "^3.0.0",
     "@types/jsonwebtoken": "^9.0.7",
     "typescript": "^5.7.3",
     "vitest": "^3.2.6"
