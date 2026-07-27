@@ -11,8 +11,8 @@
   },
   "dependencies": {
     "next": "^15.0.3",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
   },
   "devDependencies": {
     "@types/node": "^22.20.1",
