@@ -21,11 +21,11 @@
     "@jak-shield/core": "workspace:*",
     "@jak-shield/dlp": "workspace:*",
     "openai": "^4.76.3",
-    "zod": "^3.25.76"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
-    "vitest": "^3.2.6"
+    "vitest": "^4.1.11"
   },
   "license": "MIT",
   "author": {
