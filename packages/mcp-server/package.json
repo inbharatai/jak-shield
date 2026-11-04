@@ -35,11 +35,11 @@
     "@jak-shield/auth": "workspace:*",
     "@jak-shield/risk-detectors": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
-    "vitest": "^3.2.6"
+    "vitest": "^4.1.11"
   },
   "license": "MIT",
   "author": {
