@@ -11,10 +11,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.1.1",
-    "@fastify/cors": "^11.3.0",
-    "@fastify/helmet": "^13.1.0",
-    "@fastify/rate-limit": "^11.1.0",
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/helmet": "^13.2.0",
+    "@fastify/rate-limit": "^11.2.2",
     "@jak-shield/approval-gateway": "workspace:*",
     "@jak-shield/audit-log": "workspace:*",
     "@jak-shield/auth": "workspace:*",
@@ -29,11 +29,11 @@
     "@jak-shield/prompt-shield": "workspace:*",
     "@jak-shield/risk-detectors": "workspace:*",
     "@jak-shield/shared": "workspace:*",
-    "fastify": "^5.10.0",
-    "pdfkit": "^0.19.1"
+    "fastify": "^5.12.8",
+    "pdfkit": "^0.20.2"
   },
   "devDependencies": {
-    "@types/pdfkit": "^0.17.6",
+    "@types/pdfkit": "^0.17.7",
     "typescript": "^5.7.3"
   }
 }
